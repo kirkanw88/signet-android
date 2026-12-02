@@ -37,7 +37,7 @@ internal fun recoveryDecision(phase: VpnPhase, networkChanged: Boolean, unlocked
     phase == VpnPhase.ERROR && (networkChanged || unlocked) -> RecoveryDecision.RECONNECT
     else -> RecoveryDecision.NONE
 }
-data class VpnStatus(val phase: VpnPhase = VpnPhase.DISCONNECTED, val serverId: String? = null, val since: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val error: String? = null,val tunActive:Boolean=false,val uploadRate:Long=0,val downloadRate:Long=0)
+data class VpnStatus(val phase: VpnPhase = VpnPhase.DISCONNECTED, val serverId: String? = null, val since: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val error: String? = null,val tunActive:Boolean=false,val uploadRate:Long=0,val downloadRate:Long=0,val proxyOnly:Boolean=false)
 object VpnState { val status = MutableStateFlow(VpnStatus()) }
 
 class SignetVpnService : VpnService() {
@@ -51,6 +51,10 @@ class SignetVpnService : VpnService() {
     private var retryCount = 0
     @Volatile private var permanentFailure = false
     private var metricsPort = 0
+    private val localProxy=LocalProxyEngine()
+    @Volatile private var proxySession=false
+    private val proxyPassword=java.util.UUID.randomUUID().toString()
+    private var explicitProxyRequest=false
     @Volatile private var engine: CoreEngine = LibXrayEngine()
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -89,10 +93,10 @@ class SignetVpnService : VpnService() {
                     RecoveryDecision.RECONNECT -> true
                     RecoveryDecision.CHECK -> {
                         val running = runCatching { engine.running() }.getOrDefault(false)
-                        running.not() || !ConnectionHealth.check(
+                        running.not() || !(if(proxySession) localProxy.healthy(repository.state.value.settings.connectionCheckUrl) else ConnectionHealth.check(
                             repository.state.value.settings.connectionCheckUrl,
                             attempts = 1, throughTunnel = true, tunnelDnsAddress = engine.dnsAddress
-                        ).healthy
+                        ).healthy)
                     }
                 }
             }
@@ -130,6 +134,7 @@ class SignetVpnService : VpnService() {
             return START_NOT_STICKY
         }
         notification("Подключение…")
+        explicitProxyRequest = intent?.action == "START_PROXY"
         requested = true; retryCount = 0; permanentFailure = false
         connectJob?.cancel()
         connectJob = scope.launch { repository.awaitReady(); reconnect() }
@@ -150,7 +155,9 @@ class SignetVpnService : VpnService() {
         var startupStage="настройка TUN"
         try {
             val settings = repository.state.value.settings
-            engine = EngineFactory.create(settings.preferRustCore)
+            val useProxy=explicitProxyRequest && settings.proxyOnly && Build.VERSION.SDK_INT>=29 && !isAlwaysOn && !isLockdownEnabled
+            if(explicitProxyRequest && !useProxy) { permanentFailure=true; fail("Proxy Only недоступен при Always-on VPN или ограничениях Android"); return@withLock }
+            engine = EngineFactory.create(if(useProxy)false else settings.preferRustCore)
             ConnectionLog.add("CORE", "SELECTED", engine.name)
             require(TemplateCompatibility.numericAddress(settings.dns)) { "Укажите IP DNS-сервера" }
             val physical=physicalNetwork()?:error("Нет доступной сети")
@@ -160,6 +167,22 @@ class SignetVpnService : VpnService() {
             val dns=bootstrap?.hostAddress?:settings.dns
             ConnectionLog.add("DNS","BOOTSTRAP",if(bootstrap!=null)"NETWORK"else"FALLBACK")
             val assetDir=if(settings.geoAutoUpdate) GeoAssets.prepare(this) else GeoAssets.bundled(this)
+            if(useProxy) {
+                startupStage="запуск локального прокси"
+                // Mode changes require an explicit start; system VPN starts never select proxy mode.
+                runCatching { tun?.close() };tun=null
+                proxySession=true
+                metricsPort=localProxy.start(selected,physical,if(dns.contains(':'))"[$dns]:53"else"$dns:53",assetDir,settings.dns,settings.proxyPort,"signet",proxyPassword)
+                startupStage="проверка HTTPS"
+                check(localProxy.healthy(settings.connectionCheckUrl))
+                currentCoroutineContext().ensureActive()
+                if(!requested){stopCore();return@withLock}
+                VpnState.status.value=VpnStatus(VpnPhase.CONNECTED,selected.id,SystemClock.elapsedRealtime(),proxyOnly=true)
+                repository.success(selected.id)
+                notification("Proxy Only · 127.0.0.1:"+settings.proxyPort)
+                monitor=scope.launch { watch(selected) }
+                return@withLock
+            }
             startupStage="подготовка конфигурации"
             val preparedStarted=SystemClock.elapsedRealtime()
             engine.prepare(selected, settings.dns, physical)
@@ -234,7 +257,7 @@ class SignetVpnService : VpnService() {
                     break
                 }
                 if(SystemClock.elapsedRealtime()>=nextHealth) {
-                    val reachable=ConnectionHealth.check(repository.state.value.settings.connectionCheckUrl,attempts=1,throughTunnel=true,tunnelDnsAddress=engine.dnsAddress).healthy
+                    val reachable=if(proxySession)localProxy.healthy(repository.state.value.settings.connectionCheckUrl)else ConnectionHealth.check(repository.state.value.settings.connectionCheckUrl,attempts=1,throughTunnel=true,tunnelDnsAddress=engine.dnsAddress).healthy
                     failures=if(reachable)0 else failures+1;nextHealth=SystemClock.elapsedRealtime()+30_000
                     if(reachable)retryCount=0
                     if(failures>=3){stopCore(closeTun=false);fail("VPN перестал передавать HTTPS-трафик");break}
@@ -281,13 +304,13 @@ class SignetVpnService : VpnService() {
     private fun notification(text: String) {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, SignetVpnService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(this, "vpn").setSmallIcon(R.drawable.ic_notification).setContentTitle("Signet VPN").setContentText(text)
+        val n = NotificationCompat.Builder(this, "vpn").setSmallIcon(R.drawable.ic_notification).setContentTitle(if(proxySession)"Signet Proxy Only" else "Signet VPN").setContentText(text)
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Отключить", stop).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED) else startForeground(1, n)
     }
     private fun stopCore(closeTun:Boolean=true) {
         monitor?.cancel(); monitor = null
-        runCatching { engine.stop(this) }
+        if(proxySession){runCatching { localProxy.stop() };proxySession=false}else runCatching { engine.stop(this) }
         if(closeTun){runCatching { tun?.close() }; tun = null}
     }
     override fun onRevoke() { requested = false; connectJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
