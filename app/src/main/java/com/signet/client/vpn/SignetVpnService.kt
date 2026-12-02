@@ -112,6 +112,11 @@ class SignetVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
         scope.launch { recoverAfterEvents() }
+        scope.launch(Dispatchers.Main.immediate) {
+            VpnState.status.map { it.phase to it.tunActive }.distinctUntilChanged().collect {
+                runCatching { VpnWidget.update(this@SignetVpnService) }
+            }
+        }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
@@ -295,6 +300,6 @@ class SignetVpnService : VpnService() {
     override fun onRevoke() { requested = false; connectJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
     override fun onDestroy() {
         requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; stopCore()
-        VpnState.status.value = VpnStatus(); super.onDestroy()
+        VpnState.status.value = VpnStatus(); runCatching { VpnWidget.update(this) }; super.onDestroy()
     }
 }
