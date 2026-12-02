@@ -23,6 +23,8 @@ class UniversalUiSmokeTest {
 
     @Test fun settingsBackAndManualImport() {
         Assume.assumeTrue(InstrumentationRegistry.getInstrumentation().targetContext.packageName.endsWith(".external"))
+        compose.mainClock.advanceTimeBy(6000)
+        compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
         compose.onNodeWithText("Не подключено").assertExists()
         compose.onNodeWithText("ВАША ПЛАНЕТА").assertDoesNotExist()
         compose.onNodeWithText("SIGNET / EARTH").assertDoesNotExist()
