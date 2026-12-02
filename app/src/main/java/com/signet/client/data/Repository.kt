@@ -28,6 +28,31 @@ class Repository(private val context: Context, private val vault: Vault, private
     val state: StateFlow<AppState> = _state.asStateFlow()
     private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(45,TimeUnit.SECONDS).followRedirects(false).build()
     private var installId = UUID.randomUUID().toString()
+    // Small cache separate from the encrypted subscription vault, with no raw profile or URL.
+    private val probeCache = context.getSharedPreferences("probe_cache_v1", Context.MODE_PRIVATE)
+    private fun probeKey(server:Server):String {
+        val hash=java.security.MessageDigest.getInstance("SHA-256")
+        return hash.digest((server.id+"\u0000"+server.config).toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+    }
+    private fun restoreProbe(server:Server, settings:Settings):Server {
+        return runCatching {
+            val entry=JSONObject(probeCache.getString(probeKey(server),null)?:return server)
+            val checked=entry.getLong("checked")
+            val latency=entry.getLong("latency")
+            val mode=settings.probes.mode.name
+            if(latency<0 || !com.signet.client.vpn.ProbeFreshness.isFresh(checked,System.currentTimeMillis(),true,entry.getString("mode")==mode) ||
+                entry.optString("options")!=settings.probes.json().toString()) server
+            else server.copy(latencyMs=latency,available=true,checkedAt=checked,probeMode=mode,probeMessage="OK")
+        }.getOrDefault(server)
+    }
+    private fun saveProbeCache(next:AppState) {
+        val now=System.currentTimeMillis()
+        val editor=probeCache.edit().clear()
+        next.servers.filter { it.latencyMs!=null && com.signet.client.vpn.ProbeFreshness.isFresh(it.checkedAt,now,it.available==true,it.probeMode==next.settings.probes.mode.name) }.take(500).forEach {
+            editor.putString(probeKey(it),JSONObject().put("checked",it.checkedAt).put("latency",it.latencyMs).put("mode",it.probeMode).put("options",next.settings.probes.json().toString()).toString())
+        }
+        editor.apply()
+    }
     init { scope.launch {
         runCatching {
             ConnectionLog.initialize(context)
@@ -44,7 +69,7 @@ class Repository(private val context: Context, private val vault: Vault, private
                             id = s.getString("id"), favorite = s.optBoolean("favorite"), successes = s.optInt("successes"), originalConfig = s.optString("original").takeIf { it.isNotEmpty() } ?: s.getString("config"))
                     }, Profiles.userInfo(o.optString("info")), o.optLong("updated"),o.optString("ageKey"),o.optJSONObject("metadata")?.let(SubscriptionMetadata::parse)?:SubscriptionMetadata(),o.optString("format","XRAY_JSON"),oauthConsent=o.optBoolean("oauthConsent"))
             }
-            _state.value = AppState(loaded, saved?.optString("selected"), settings)
+            _state.value = AppState(loaded.map { sub -> sub.copy(servers=sub.servers.map { restoreProbe(it,settings) }) }, saved?.optString("selected"), settings)
             unlocked=true
             if(saved==null) persist()
             _state.update { it.copy(ready=true) }
@@ -61,7 +86,7 @@ class Repository(private val context: Context, private val vault: Vault, private
         }
         vault.write(JSONObject().put("installation", installId).put("selected", s.selected).put("subscriptions", subs).toString())
     }
-    private suspend fun commit(next:AppState){persist(next);_state.value=next}
+    private suspend fun commit(next:AppState){persist(next);_state.value=next; saveProbeCache(next)}
     fun allowsOAuth(serverId:String):Boolean=state.value.subscriptions.any{it.oauthConsent&&it.servers.any{s->s.id==serverId}}
     fun clearMessage() = _state.update { it.copy(message = null) }
     fun notify(text: String) = _state.update { it.copy(message = text) }
@@ -81,6 +106,7 @@ class Repository(private val context: Context, private val vault: Vault, private
             }
             settingsStore.save(defaults)
             commit(current.copy(settings=defaults, subscriptions=subscriptions, selected=if(full)null else current.selected, message="Настройки сброшены"))
+            probeCache.edit().clear().apply()
             if(full) ConnectionLog.clear()
             ConnectionLog.add("APP", if(full)"RESET_FULL" else "RESET_PARTIAL")
         } }
@@ -96,7 +122,7 @@ class Repository(private val context: Context, private val vault: Vault, private
     suspend fun restore(id: String) = updateServers { if(it.id==id) it.copy(config=it.originalConfig) else it }
     private suspend fun updateServers(persistent: Boolean = true, f: (Server) -> Server) = mutex.withLock {
         val next=state.value.copy(subscriptions=state.value.subscriptions.map{sub->sub.copy(servers=sub.servers.map(f))})
-        if(persistent)commit(next)else _state.value=next
+        if(persistent)commit(next)else { _state.value=next; saveProbeCache(next) }
     }
     suspend fun toggleSubscription(id:String)=mutex.withLock {
         val current=state.value
