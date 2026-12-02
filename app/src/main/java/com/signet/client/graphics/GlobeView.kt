@@ -193,9 +193,9 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
     private var countryData: JSONObject? = null
     private var markerCoords: Pair<Double, Double>? = null
     private val scaledModel=FloatArray(16)
-    private val borderColor=floatArrayOf(.224f,.64f,.90f,1f)
-    private val borderHighlight=floatArrayOf(.45f,.85f,1f,1f)
-    private val borderCore=floatArrayOf(.86f,.97f,1f,1f)
+    private val borderColor=floatArrayOf(.40f,.53f,.65f,1f)
+    private val borderHighlight=floatArrayOf(.60f,.70f,.80f,1f)
+    private val borderCore=floatArrayOf(.78f,.84f,.90f,1f)
 
     fun update(server: Server?, state: VpnPhase, graphics: String, reduceMotion: Boolean) {
         val focusConnection=state in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.CONNECTED)&&phase !in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.CONNECTED)
@@ -277,7 +277,7 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
                         premiumColor=mix(premiumColor,premiumColor*1.09,landContrast*0.45);
                         // Thin blue terminator/rim over the real relief, separate from outer atmosphere pass.
                         float grazing=pow(1.0-clamp(normal.z,0.0,1.0),5.5);
-                        premiumColor+=vec3(0.016,0.37,0.83)*grazing*(0.10+0.26*sunlight);
+                        premiumColor+=vec3(0.18,0.26,0.38)*grazing*(0.07+0.17*sunlight);
                         color=clamp(premiumColor,0.0,1.0);
                     }
                     gl_FragColor=vec4(color,1.0);
@@ -287,9 +287,9 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
                     if(uPremium>0.5){
                         // Intensified cyan limb; remain transparent over the center of the globe.
                         float blueLimb=pow(1.0-abs(normalize(vNormal).z),7.0);
-                        gl_FragColor=vec4(0.06,0.70,1.0,blueLimb*(0.12+sunlit*0.46));
+                        gl_FragColor=vec4(0.40,0.53,0.68,blueLimb*(0.08+sunlit*0.25));
                     }else{
-                        gl_FragColor=vec4(0.16,0.48,0.82,rim*(0.04+sunlit*0.13));
+                        gl_FragColor=vec4(0.30,0.41,0.55,rim*(0.04+sunlit*0.10));
                     }
                 } else if(uMode==3){
                     float d=length(gl_PointCoord-vec2(0.5)); if(d>0.5) discard;
@@ -425,7 +425,7 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
         // ES2 GPUs often clamp line width to 1px. Offset passes form a constant-width cyan edge.
         GLES20.glLineWidth(1f)
         if(focused){
-            color(borderHighlight,if(premiumVisual).68f else .86f)
+            color(borderHighlight,if(premiumVisual).46f else .58f)
             for(pass in 0..3){
                 val x=(if(premiumVisual)1.2f else 2.5f)/width*when(pass){0->-1f;1->1f;else->0f}
                 val y=(if(premiumVisual)1.2f else 2.5f)/height*when(pass){2->-1f;3->1f;else->0f}
