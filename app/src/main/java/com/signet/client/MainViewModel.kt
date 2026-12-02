@@ -39,7 +39,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         selectionJob = viewModelScope.launch {
             val before = vpn.value
             val active = before.phase in listOf(VpnPhase.CONNECTED,VpnPhase.CONNECTING,VpnPhase.RECONNECTING) ||
-                (before.phase == VpnPhase.ERROR && before.tunActive)
+                (before.phase == VpnPhase.ERROR && (before.tunActive || before.proxyOnly))
             repository.select(id)
             if (state.value.selected != id) return@launch
             if (active && (before.serverId != id || before.phase == VpnPhase.ERROR)) {
@@ -47,7 +47,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ensureActive()
                 if (vpn.value.phase != VpnPhase.DISCONNECTING && vpn.value.phase != VpnPhase.DISCONNECTED) {
                     ConnectionLog.add("VPN","SWITCH_REQUESTED")
-                    getApplication<Application>().startForegroundService(Intent(getApplication(), SignetVpnService::class.java))
+                    getApplication<Application>().startForegroundService(Intent(getApplication(), SignetVpnService::class.java).setAction("SWITCH_SERVER"))
                 }
             }
         }
