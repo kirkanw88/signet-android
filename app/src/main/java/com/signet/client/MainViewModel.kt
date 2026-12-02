@@ -97,7 +97,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val options=state.value.settings.probes.validated()
                 val targets=if(serverId!=null)state.value.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)state.value.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(state.value.server)else state.value.servers.filter{it.enabled}
-                val allowed=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
+                val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
+                val allowed=eligible.sortedByDescending { it.id==state.value.selected }
                 targets.filterNot{it in allowed}.forEach{repository.measurement(it.id,null,options.mode.name,"CONSENT_REQUIRED")}
                 if(!BuildConfig.SIGNET_ACCOUNT) {
                     // A rolling queue, not a barrier between groups. Each worker owns its native process.
@@ -106,7 +107,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     queue.close()
                     _probingIds.value=allowed.map{it.id}.toSet()
                     coroutineScope {
-                        val workerLimit = if (getApplication<Application>().getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) 4 else 8
+                        val app=getApplication<Application>()
+                        val lowRam=app.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
+                        val powerSave=app.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+                        val workerLimit = if (powerSave || automatic) 2 else if (lowRam) 4 else 8
                         repeat(minOf(options.parallelism,workerLimit,allowed.size)) { index ->
                             launch {
                                 Probes.withWorker(getApplication(),index+1) {
