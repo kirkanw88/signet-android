@@ -159,14 +159,7 @@ class SignetVpnService : VpnService() {
             val bootstrap=linkDns.firstOrNull{it is Inet4Address}?:linkDns.firstOrNull()
             val dns=bootstrap?.hostAddress?:settings.dns
             ConnectionLog.add("DNS","BOOTSTRAP",if(bootstrap!=null)"NETWORK"else"FALLBACK")
-            val assetDir=if(!com.signet.client.BuildConfig.SIGNET_ACCOUNT)GeoAssets.prepare(this)else {
-            val assetDir = File(filesDir, "geo").apply { mkdirs() }
-            for (asset in listOf("geoip.dat", "geosite.dat")) {
-                val target = File(assetDir, asset)
-                if (!target.exists()) runCatching { assets.open(asset).use { input -> target.outputStream().use(input::copyTo) } }
-            }
-                assetDir
-            }
+            val assetDir=if(settings.geoAutoUpdate) GeoAssets.prepare(this) else GeoAssets.bundled(this)
             startupStage="подготовка конфигурации"
             val preparedStarted=SystemClock.elapsedRealtime()
             engine.prepare(selected, settings.dns, physical)
