@@ -173,7 +173,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
                 exit.animateTo(0f,tween(if(state.settings.reduceMotion) 100 else 750,easing=FastOutSlowInEasing))
                 startup=false
             }
-            SpaceBackdrop(Modifier.fillMaxSize().graphicsLayer { alpha=exit.value }.pointerInput(Unit){awaitEachGesture { awaitFirstDown().consume(); do { val event=awaitPointerEvent(); event.changes.forEach{it.consume()} } while(event.changes.any{it.pressed}) }},animated=!state.settings.reduceMotion) {
+            SpaceBackdrop(Modifier.fillMaxSize().testTag("startup-overlay").graphicsLayer { alpha=exit.value }.pointerInput(Unit){awaitEachGesture { awaitFirstDown().consume(); do { val event=awaitPointerEvent(); event.changes.forEach{it.consume()} } while(event.changes.any{it.pressed}) }},animated=!state.settings.reduceMotion) {
                 Image(painterResource(R.drawable.signet_logo),"Signet VPN",
                     Modifier.align(Alignment.Center).fillMaxWidth(.52f).height(120.dp).graphicsLayer {
                         alpha=opacity.value
