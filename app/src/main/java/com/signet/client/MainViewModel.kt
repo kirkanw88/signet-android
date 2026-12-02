@@ -89,7 +89,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var automaticProbe=false
     fun cancelAutoProbes(){if(automaticProbe)probeJob?.cancel()}
     fun measure(onlySelected: Boolean = false,automatic:Boolean=false,subscriptionId:String?=null,serverId:String?=null) {
-        if (_probing.value) { probeJob?.cancel(); return }
+        if (_probing.value) { if(!automatic)probeJob?.cancel(); return }
         _probing.value=true
         automaticProbe=automatic
         probeJob = viewModelScope.launch(Dispatchers.IO) {
@@ -98,8 +98,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val options=state.value.settings.probes.validated()
                 val targets=if(serverId!=null)state.value.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)state.value.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(state.value.server)else state.value.servers.filter{it.enabled}
                 val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
-                val allowed=eligible.sortedByDescending { it.id==state.value.selected }
-                targets.filterNot{it in allowed}.forEach{repository.measurement(it.id,null,options.mode.name,"CONSENT_REQUIRED")}
+                val now=System.currentTimeMillis()
+                // Cache only successful automatic measurements, not manual checks or errors.
+                val allowed=eligible.filterNot { automatic && ProbeFreshness.isFresh(it.checkedAt, now, it.available==true && it.latencyMs!=null, it.probeMode==options.mode.name) }
+                    .sortedByDescending { it.id==state.value.selected }
+                targets.filterNot{it in eligible}.forEach{repository.measurement(it.id,null,options.mode.name,"CONSENT_REQUIRED")}
+                if(allowed.isEmpty())return@launch
                 if(!BuildConfig.SIGNET_ACCOUNT) {
                     // A rolling queue, not a barrier between groups. Each worker owns its native process.
                     val queue=kotlinx.coroutines.channels.Channel<com.signet.core.Server>(capacity=allowed.size.coerceAtLeast(1))
