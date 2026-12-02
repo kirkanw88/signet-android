@@ -110,6 +110,19 @@ object Profiles {
         policy.put("system", system); config.put("policy", policy)
         return config
     }
+    /** Local mixed proxy, preserving the original inbound tag for routing and AUTO. */
+    fun proxyRuntime(server:Server,port:Int,metricsPort:Int,assets:String,dns:String,user:String,password:String):JSONObject {
+        require(port in 1024..65535 && metricsPort in 1024..65535 && port!=metricsPort)
+        require(user.isNotBlank() && password.isNotBlank())
+        val config=androidRuntime(server,0,metricsPort,assets,dns)
+        config.getJSONObject("env").remove("xray.tun.fd")
+        val inbound=config.getJSONArray("inbounds").getJSONObject(0)
+        inbound.put("protocol","mixed").put("listen","127.0.0.1").put("port",port)
+            .put("settings",JSONObject().put("auth","password").put("accounts",JSONArray().put(JSONObject().put("user",user).put("pass",password))).put("udp",true))
+        config.remove("api")
+        return config
+    }
+
     fun probeRuntime(server:Server,port:Int,assets:String,secret:String,strict:Boolean=false):JSONObject {
         val config=JSONObject(server.config)
         val tag=TemplateCompatibility.inboundTag(config)
