@@ -2,6 +2,11 @@ package com.signet.client.vpn
 
 import android.app.*
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import kotlinx.coroutines.channels.Channel
+import java.util.concurrent.atomic.AtomicBoolean
 import android.net.*
 import android.os.*
 import androidx.core.app.NotificationCompat
@@ -25,6 +30,13 @@ import java.net.*
 import java.util.concurrent.TimeUnit
 
 enum class VpnPhase { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING, DISCONNECTING, ERROR }
+internal enum class RecoveryDecision { NONE, CHECK, RECONNECT }
+internal fun recoveryDecision(phase: VpnPhase, networkChanged: Boolean, unlocked: Boolean): RecoveryDecision = when {
+    phase == VpnPhase.CONNECTED && networkChanged -> RecoveryDecision.RECONNECT
+    phase == VpnPhase.CONNECTED && unlocked -> RecoveryDecision.CHECK
+    phase == VpnPhase.ERROR && (networkChanged || unlocked) -> RecoveryDecision.RECONNECT
+    else -> RecoveryDecision.NONE
+}
 data class VpnStatus(val phase: VpnPhase = VpnPhase.DISCONNECTED, val serverId: String? = null, val since: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val error: String? = null,val tunActive:Boolean=false,val uploadRate:Long=0,val downloadRate:Long=0)
 object VpnState { val status = MutableStateFlow(VpnStatus()) }
 
@@ -35,7 +47,7 @@ class SignetVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var monitor: Job? = null
     private var connectJob: Job? = null
-    private var requested = false
+    @Volatile private var requested = false
     private var retryCount = 0
     @Volatile private var permanentFailure = false
     private var metricsPort = 0
@@ -46,16 +58,60 @@ class SignetVpnService : VpnService() {
         override fun onLost(network: Network) { changedNetwork() }
     }
     private var networkJob: Job? = null
+    private val recoveryEvents = Channel<Unit>(Channel.CONFLATED)
+    private val unlockPending = AtomicBoolean(false)
+    private var attemptedNetwork: Network? = null
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT && requested) {
+                unlockPending.set(true)
+                changedNetwork()
+            }
+        }
+    }
     private fun changedNetwork() {
-        if (requested && !permanentFailure && repository.state.value.settings.reconnect && VpnState.status.value.phase in listOf(VpnPhase.CONNECTED, VpnPhase.ERROR)) {
-            networkJob?.cancel()
-            networkJob = scope.launch { delay(1200); if (requested) reconnect() }
+        if (requested && !permanentFailure) recoveryEvents.trySend(Unit)
+    }
+    // Coalesce network callbacks; never cancel a native core start because another
+    // callback arrives. The mutex also waits for initial startup to finish.
+    private suspend fun recoverAfterEvents() {
+        for (event in recoveryEvents) {
+            delay(1200)
+            while (recoveryEvents.tryReceive().isSuccess) { /* coalesce */ }
+            val unlock = unlockPending.getAndSet(false)
+            val recover = mutex.withLock {
+                if (!requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
+                val physical = physicalNetwork() ?: return@withLock false
+                val phase = VpnState.status.value.phase
+                val changed = physical != attemptedNetwork
+                when (recoveryDecision(phase, changed, unlock)) {
+                    RecoveryDecision.NONE -> false
+                    RecoveryDecision.RECONNECT -> true
+                    RecoveryDecision.CHECK -> {
+                        val running = runCatching { engine.running() }.getOrDefault(false)
+                        running.not() || !ConnectionHealth.check(
+                            repository.state.value.settings.connectionCheckUrl,
+                            attempts = 1, throughTunnel = true, tunnelDnsAddress = engine.dnsAddress
+                        ).healthy
+                    }
+                }
+            }
+            if (recover && requested && !permanentFailure && repository.state.value.settings.reconnect) {
+                // Existing retries can finish first; do not cancel a job inside reconnect().
+                if (networkJob?.isActive == true && VpnState.status.value.phase != VpnPhase.CONNECTED) continue
+                retryCount = 0
+                ConnectionLog.add("VPN", "RECOVERY_EVENT", if (unlock) "UNLOCK" else "NETWORK")
+                reconnect()
+            }
         }
     }
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("vpn", "VPN-соединение", NotificationManager.IMPORTANCE_LOW))
         connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), networkCallback)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        scope.launch { recoverAfterEvents() }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
@@ -93,6 +149,7 @@ class SignetVpnService : VpnService() {
             ConnectionLog.add("CORE", "SELECTED", engine.name)
             require(TemplateCompatibility.numericAddress(settings.dns)) { "Укажите IP DNS-сервера" }
             val physical=physicalNetwork()?:error("Нет доступной сети")
+            attemptedNetwork = physical
             val linkDns=connectivity.getLinkProperties(physical)?.dnsServers.orEmpty()
             val bootstrap=linkDns.firstOrNull{it is Inet4Address}?:linkDns.firstOrNull()
             val dns=bootstrap?.hostAddress?:settings.dns
@@ -237,7 +294,7 @@ class SignetVpnService : VpnService() {
     }
     override fun onRevoke() { requested = false; connectJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
     override fun onDestroy() {
-        requested = false; scope.cancel(); runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; stopCore()
+        requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; stopCore()
         VpnState.status.value = VpnStatus(); super.onDestroy()
     }
 }
