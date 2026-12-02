@@ -90,6 +90,8 @@ class GlobeVisualTest {
         compose.activityRule.scenario.onActivity { activity ->
             found=findGlobe(activity.window.decorView)
         }
+        compose.mainClock.advanceTimeBy(6000)
+        compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
         val globe=requireNotNull(found) { "Missing Android OpenGL globe" }
         compose.waitUntil(20_000){globe.globe.frameReady}
         val pitchBefore=globe.globe.renderedPitchDegrees
@@ -102,7 +104,7 @@ class GlobeVisualTest {
         val movesBefore=globe.rotationMoveCount
         compose.onNodeWithTag("home-globe").performTouchInput { swipeLeft(durationMillis=450) }
         compose.waitUntil(10_000) {
-            kotlin.math.abs(((globe.globe.renderedYawDegrees-yawBefore+540f)%360f)-180f)>3f
+            globe.rotationMoveCount>movesBefore && kotlin.math.abs(((globe.globe.renderedYawDegrees-yawBefore+540f)%360f)-180f)>3f
         }
         assertTrue("Horizontal swipe must reach OpenGL",globe.rotationMoveCount>movesBefore)
         assertTrue("Horizontal swipe must not tilt the Earth",
@@ -117,6 +119,8 @@ class GlobeVisualTest {
         compose.activityRule.scenario.onActivity { activity ->
             found=findGlobe(activity.window.decorView)
         }
+        compose.mainClock.advanceTimeBy(6000)
+        compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
         val globe=requireNotNull(found) { "Missing Android OpenGL globe" }
         compose.waitUntil(20_000){globe.globe.frameReady}
         val pitchBefore=globe.globe.renderedPitchDegrees
