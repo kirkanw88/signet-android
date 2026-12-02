@@ -54,7 +54,7 @@ class SignetVpnService : VpnService() {
     private val localProxy=LocalProxyEngine()
     @Volatile private var proxySession=false
     private val proxyPassword=java.util.UUID.randomUUID().toString()
-    private var explicitProxyRequest=false
+    @Volatile private var explicitProxyRequest=false
     @Volatile private var engine: CoreEngine = LibXrayEngine()
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -117,7 +117,7 @@ class SignetVpnService : VpnService() {
         else @Suppress("DEPRECATION") registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
         scope.launch { recoverAfterEvents() }
         scope.launch(Dispatchers.Main.immediate) {
-            VpnState.status.map { it.phase to it.tunActive }.distinctUntilChanged().collect {
+            VpnState.status.map { Triple(it.phase,it.tunActive,it.proxyOnly) }.distinctUntilChanged().collect {
                 runCatching { VpnWidget.update(this@SignetVpnService) }
             }
         }
@@ -133,17 +133,19 @@ class SignetVpnService : VpnService() {
             } }
             return START_NOT_STICKY
         }
+        if(intent?.action=="SWITCH_SERVER" && !requested) return START_NOT_STICKY
+        if(intent?.action!="SWITCH_SERVER") explicitProxyRequest = intent?.action == "START_PROXY"
         notification("Подключение…")
-        explicitProxyRequest = intent?.action == "START_PROXY"
         requested = true; retryCount = 0; permanentFailure = false
-        connectJob?.cancel()
+        connectJob?.cancel(); networkJob?.cancel()
         connectJob = scope.launch { repository.awaitReady(); reconnect() }
-        return START_STICKY
+        // Never restart a proxy session as a VPN after process death.
+        return if(explicitProxyRequest) START_NOT_STICKY else START_STICKY
     }
     private suspend fun reconnect() = mutex.withLock {
         if (!requested || permanentFailure) return@withLock
         val current = VpnState.status.value
-        VpnState.status.value = VpnStatus(if (current.phase == VpnPhase.CONNECTED) VpnPhase.RECONNECTING else VpnPhase.CONNECTING)
+        VpnState.status.value = VpnStatus(if (current.phase == VpnPhase.CONNECTED) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
         stopCore(closeTun=false)
         val selected = repository.state.value.server
@@ -293,7 +295,7 @@ class SignetVpnService : VpnService() {
         }.firstOrNull()
     }
     private fun fail(message: String) {
-        VpnState.status.value = VpnStatus(VpnPhase.ERROR, error = message,tunActive=tun!=null)
+        VpnState.status.value = VpnStatus(VpnPhase.ERROR, error = message,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         notification(message)
         if(requested && !permanentFailure && repository.state.value.settings.reconnect && retryCount<3) {
             retryCount++;networkJob?.cancel()
@@ -304,7 +306,7 @@ class SignetVpnService : VpnService() {
     private fun notification(text: String) {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, SignetVpnService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(this, "vpn").setSmallIcon(R.drawable.ic_notification).setContentTitle(if(proxySession)"Signet Proxy Only" else "Signet VPN").setContentText(text)
+        val n = NotificationCompat.Builder(this, "vpn").setSmallIcon(R.drawable.ic_notification).setContentTitle(if(explicitProxyRequest)"Signet Proxy Only" else "Signet VPN").setContentText(text)
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Отключить", stop).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED) else startForeground(1, n)
     }
