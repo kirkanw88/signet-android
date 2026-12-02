@@ -16,6 +16,13 @@ class SignetApp : Application() {
         if(!processName.substringAfterLast(':', "").startsWith("probe"))UpdateInstallation.cleanup(this)
         if (!processName.substringAfterLast(':', "").startsWith("probe")) WorkManager.getInstance(this).enqueueUniquePeriodicWork("subscriptions", if(BuildConfig.SIGNET_ACCOUNT)ExistingPeriodicWorkPolicy.KEEP else ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<SubscriptionWorker>(if(BuildConfig.SIGNET_ACCOUNT)6L else 1L, TimeUnit.HOURS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
+        if (!processName.substringAfterLast(':', "").startsWith("probe")) {
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork("geodata",
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<com.signet.client.vpn.GeoUpdateWorker>(24L, TimeUnit.HOURS)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
+                    .build())
+        }
     }
 }
 class SubscriptionWorker(context: android.content.Context, params: WorkerParameters) : CoroutineWorker(context, params) {
