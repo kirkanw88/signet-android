@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center" android:padding="12dp"
+    android:background="#20242D">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:text="Signet VPN" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="16sp" />
+    <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:text="Отключено" android:textColor="#CFD8E3" android:textSize="12sp" />
+    <Button android:id="@+id/widget_toggle" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="Подключить" android:textAllCaps="false" />
+</LinearLayout>
