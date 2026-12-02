@@ -114,7 +114,8 @@ object Profiles {
     fun proxyRuntime(server:Server,port:Int,metricsPort:Int,assets:String,dns:String,user:String,password:String):JSONObject {
         require(port in 1024..65535 && metricsPort in 1024..65535 && port!=metricsPort)
         require(user.isNotBlank() && password.isNotBlank())
-        val config=androidRuntime(server,0,metricsPort,assets,dns)
+        // Do not inject virtual-device DNS rules into a session without a TUN.
+        val config=runtime(server,0,metricsPort,assets,dns)
         config.getJSONObject("env").remove("xray.tun.fd")
         val inbound=config.getJSONArray("inbounds").getJSONObject(0)
         inbound.put("protocol","mixed").put("listen","127.0.0.1").put("port",port)
