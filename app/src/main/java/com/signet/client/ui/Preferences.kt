@@ -140,6 +140,7 @@ private val Accent:Color @Composable get()=AppColors.accent
                 SettingsCard {
                     SettingsToggle("Подключаться при открытии","Использовать выбранный сервер",s.autoConnect){model.save(s.copy(autoConnect=it))}
                     SettingsToggle("Подключаться после перезагрузки","Только при ранее выданном разрешении VPN",s.connectOnBoot){model.save(s.copy(connectOnBoot=it))}
+                    SettingsToggle("Обновлять GeoIP и GeoSite","Ежедневно через сеть без тарификации; при следующем подключении",s.geoAutoUpdate){model.save(s.copy(geoAutoUpdate=it))}
                     SettingsToggle("Восстанавливать соединение","При смене Wi-Fi или мобильной сети",s.reconnect){model.save(s.copy(reconnect=it))}
                     MenuItem(Icons.Outlined.Security,"Системные настройки VPN","Постоянный VPN и блокировка без VPN",{context.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS))})
                     if(BuildConfig.SIGNET_ACCOUNT)MenuItem(Icons.Outlined.Speed,"Настройки Ping","Режим, адрес и интервалы проверок",{probes=true})
