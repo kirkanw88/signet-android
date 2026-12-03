@@ -26,7 +26,8 @@ class MainActivity : ComponentActivity() {
         setContent { SignetScreen(model, ::connect) }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); consume(intent) }
-    override fun onStop(){model.cancelAutoProbes();super.onStop()}
+    override fun onStart(){super.onStart();com.signet.client.vpn.VpnUiVisibility.visible=true}
+    override fun onStop(){com.signet.client.vpn.VpnUiVisibility.visible=false;model.cancelAutoProbes();super.onStop()}
     private fun consume(intent: Intent?) {
         if(BuildConfig.SIGNET_ACCOUNT)intent?.data?.takeIf{it.scheme=="com.signet.client"&&it.host=="oauth"&&it.path=="/callback"}?.let{pendingAccount.value=it;intent.data=null;return}
         val raw = if(intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else intent?.data?.let {

@@ -47,9 +47,15 @@ object VpnState {
 }
 
 class SignetVpnService : VpnService() {
+    companion object {
+        // A Service can be recreated before the old blocking native call returns.
+        // The owner survives that Java Service lifetime inside this process.
+        private val sessionMutex=Mutex()
+        private var sessionOwner:SignetVpnService?=null
+    }
     private val repository: Repository by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mutex = Mutex()
+    private val mutex = sessionMutex
     private var tun: ParcelFileDescriptor? = null
     private var monitor: Job? = null
     private var connectJob: Job? = null
@@ -57,6 +63,7 @@ class SignetVpnService : VpnService() {
     private var retryCount = 0
     @Volatile private var permanentFailure = false
     private var metricsPort = 0
+    private var geoLease:GeoAssets.Lease?=null
     private val localProxy=LocalProxyEngine()
     @Volatile private var proxySession=false
     private val proxyPassword=java.util.UUID.randomUUID().toString()
@@ -153,6 +160,8 @@ class SignetVpnService : VpnService() {
     }
     private suspend fun reconnect() = mutex.withLock {
         if (!requested || permanentFailure) return@withLock
+        sessionOwner?.takeIf { it!==this }?.stopCore()
+        sessionOwner=this
         val current = VpnState.status.value
         VpnState.status.value = VpnStatus(if (current.phase == VpnPhase.CONNECTED) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
@@ -178,7 +187,8 @@ class SignetVpnService : VpnService() {
             val bootstrap=linkDns.firstOrNull{it is Inet4Address}?:linkDns.firstOrNull()
             val dns=bootstrap?.hostAddress?:settings.dns
             ConnectionLog.add("DNS","BOOTSTRAP",if(bootstrap!=null)"NETWORK"else"FALLBACK")
-            val assetDir=if(settings.geoAutoUpdate) GeoAssets.prepare(this) else GeoAssets.bundled(this)
+            geoLease=GeoAssets.acquire(this,settings.geoAutoUpdate)
+            val assetDir=geoLease!!.directory
             if(useProxy) {
                 startupStage="запуск локального прокси"
                 // Mode changes require an explicit start; system VPN starts never select proxy mode.
@@ -261,6 +271,7 @@ class SignetVpnService : VpnService() {
         val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).callTimeout(2, TimeUnit.SECONDS).build()
         val traffic=com.signet.core.TrafficMeter()
         var nextHealth=SystemClock.elapsedRealtime()+30_000;var failures=0
+        var nextStats=0L
         try {
             while (currentCoroutineContext().isActive && requested) {
                 delay(3000)
@@ -279,6 +290,10 @@ class SignetVpnService : VpnService() {
                     if(reachable)retryCount=0
                     if(failures>=3){stopCore(closeTun=false);fail("VPN перестал передавать HTTPS-трафик");return@withLock false}
                 }
+                val now=SystemClock.elapsedRealtime()
+                if(now<nextStats)return@withLock true
+                val interactive=getSystemService(PowerManager::class.java).isInteractive
+                nextStats=now+if(interactive&&VpnUiVisibility.visible)3000L else 15000L
                 runCatching {
                     val nativeTraffic=engine.traffic()
                     if(nativeTraffic!=null){
@@ -332,11 +347,23 @@ class SignetVpnService : VpnService() {
         monitor?.cancel(); monitor = null
         VpnState.proxyAccess.value=null
         if(proxySession){runCatching { localProxy.stop() };proxySession=false}else runCatching { engine.stop(this) }
+        runCatching { geoLease?.close() };geoLease=null
         if(closeTun){runCatching { tun?.close() }; tun = null}
     }
     override fun onRevoke() { requested = false; connectJob?.cancel(); networkJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
     override fun onDestroy() {
-        requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; stopCore()
-        VpnState.status.value = VpnStatus(); runCatching { VpnWidget.update(this) }; super.onDestroy()
+        requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+        // Do not race native startup/HTTPS from the main thread or block it with runBlocking.
+        CoroutineScope(Dispatchers.IO).launch {
+            mutex.withLock {
+                if(sessionOwner===this@SignetVpnService || sessionOwner==null) {
+                    stopCore();sessionOwner=null
+                    ConnectionLog.flush()
+                    VpnState.status.value=VpnStatus()
+                    runCatching { VpnWidget.update(this@SignetVpnService) }
+                }
+            }
+        }
+        super.onDestroy()
     }
 }

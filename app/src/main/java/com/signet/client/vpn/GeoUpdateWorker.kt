@@ -4,37 +4,51 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.signet.client.data.SettingsStore
+import com.signet.client.data.awaitResponse
+import com.signet.client.data.readLimited
+import com.signet.core.UpdateTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class GeoUpdateWorker(context: Context, params: WorkerParameters): CoroutineWorker(context,params) {
+    private suspend fun download(client:OkHttpClient,url:String):Response {
+        var next=url
+        repeat(6) {
+            require(UpdateTransfer.trustedHop(next))
+            val response=client.newCall(Request.Builder().url(next).build()).awaitResponse()
+            if(response.code !in 300..399)return response
+            response.use {
+                next=it.request.url.resolve(it.header("Location")?:error("GEO_REDIRECT"))?.toString()?:error("GEO_REDIRECT")
+            }
+        }
+        error("GEO_REDIRECT_LIMIT")
+    }
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (!SettingsStore(applicationContext).load().geoAutoUpdate) return@withContext Result.success()
         val root = File(applicationContext.filesDir,"geo-updates").apply { mkdirs() }
         val stage = File(root,"stage-"+UUID.randomUUID()).apply { mkdirs() }
-        val client = OkHttpClient.Builder().callTimeout(90,TimeUnit.SECONDS).build()
+        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(90,TimeUnit.SECONDS).build()
         try {
             for ((name,project) in listOf("geoip.dat" to "geoip","geosite.dat" to "domain-list-community")) {
                 val asset = if(project=="geoip") name else "dlc.dat"
                 val url = "https://github.com/v2fly/"+project+"/releases/latest/download/"+asset
-                val expected = client.newCall(Request.Builder().url(url+".sha256sum").build()).execute().use {
+                val expected = download(client,url+".sha256sum").use {
                     check(it.isSuccessful)
-                    val stream=checkNotNull(it.body).byteStream()
-                    val buffer=ByteArray(4096)
-                    val count=stream.read(buffer)
-                    check(count>0)
-                    String(buffer,0,count,Charsets.UTF_8).trim().split(Regex("\\s+")).first().lowercase()
+                    checkNotNull(it.body).byteStream().use { input ->
+                        String(input.readLimited(4096),Charsets.UTF_8).trim().split(Regex("\\s+")).first().lowercase()
+                    }
                 }
                 check(expected.matches(Regex("[0-9a-f]{64}")))
                 val digest=MessageDigest.getInstance("SHA-256")
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                download(client,url).use { response ->
                     check(response.isSuccessful)
                     checkNotNull(response.body).byteStream().use { input ->
                         File(stage,name).outputStream().use { output ->
@@ -53,12 +67,14 @@ class GeoUpdateWorker(context: Context, params: WorkerParameters): CoroutineWork
                     }
                 }
                 check(digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==expected)
+                File(stage,"$name.sha256").writeText(expected)
             }
+            check(validateGeo(applicationContext,stage)) { "GEO_NATIVE_PARSE" }
             // Publish a complete immutable pair; existing core sessions keep their own directory.
             GeoAssets.publish(applicationContext,stage)
             Result.success()
         } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { Result.retry() }
+        catch(e:Exception) { if(runAttemptCount<2)Result.retry() else Result.failure() }
         finally { stage.deleteRecursively();client.connectionPool.evictAll();client.dispatcher.executorService.shutdown() }
     }
 }
