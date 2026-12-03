@@ -47,8 +47,9 @@ android {
             manifestPlaceholders["importScheme"] = "signet"
         }
         create("external") {
-            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 28..2100000000) } ?: 28
-            versionName = "0.2.26"
+            // Reserve room above previous Rust test APK codes (28 + workflow run).
+            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290000
+            versionName = "0.2.29"
             dimension = "edition"
             applicationIdSuffix = ".external"
             buildConfigField("boolean", "SIGNET_ACCOUNT", "false")
