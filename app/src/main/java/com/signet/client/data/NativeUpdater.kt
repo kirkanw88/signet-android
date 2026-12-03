@@ -15,6 +15,17 @@ import java.util.concurrent.TimeUnit
 enum class InstallPhase{OFFER,PERMISSION,DOWNLOADING,VERIFYING,INSTALLING,CONFIRM,ERROR,DONE}
 data class InstallProgress(val visible:Boolean=false,val release:AppRelease?=null,val phase:InstallPhase=InstallPhase.OFFER,val bytes:Long=0,val message:String="",val confirmation:Intent?=null)
 
+internal fun updateFailureMessage(error:Exception):String=when(error.message) {
+    "APK_SIGNATURE"->"Подпись обновления отличается от установленного приложения. Обновление не установлено."
+    "APK_PACKAGE"->"Файл обновления предназначен для другого приложения."
+    "APK_DOWNGRADE"->"Номер версии файла не новее установленного приложения."
+    "APK_VERSION"->"Версия APK не совпадает с объявленной версией обновления."
+    "APK_ABI"->"Обновление не подходит для архитектуры этого устройства."
+    "APK_PARSE"->"Не удалось прочитать файл APK обновления."
+    else->if(error is IllegalArgumentException)"Файл обновления не прошёл проверку размера или контрольной суммы"
+        else "Не удалось загрузить обновление. Проверьте соединение и свободное место."
+}
+
 object UpdateInstallation {
     val state=MutableStateFlow(InstallProgress())
     fun prefs(context:Context)=context.getSharedPreferences("signet-installer",Context.MODE_PRIVATE)
@@ -126,7 +137,7 @@ class NativeUpdater(private val context:Context,private val scope:CoroutineScope
                     session.commit(pending.intentSender);committed=true
                 }
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){UpdateInstallation.state.update{it.copy(phase=InstallPhase.ERROR,message=if(e is IllegalArgumentException)"Файл обновления не прошёл проверку размера или контрольной суммы"else"Не удалось загрузить обновление. Проверьте соединение и свободное место.",confirmation=null)}}
+            catch(e:Exception){UpdateInstallation.state.update{it.copy(phase=InstallPhase.ERROR,message=updateFailureMessage(e),confirmation=null)}}
             finally{
                 call=null
                 stage?.delete()

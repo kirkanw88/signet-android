@@ -47,13 +47,16 @@ for edition in editions:
             for marker in (b'https://signet-cab.com',b'/api/mobile/v1',b'/support/messages'):
                 assert (marker in dex)==(edition=='signet'), (edition,marker)
             native=[n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so')]
-            expected_abis={'arm64-v8a','armeabi-v7a','x86_64'} if abi=='universal' else {abi}
-            assert native and {n.split('/')[1] for n in native}==expected_abis
+            native_abis={n.split('/')[1] for n in native}
+            required={'arm64-v8a','armeabi-v7a','x86_64'}
+            # The existing universal Go APK also supports x86; do not remove a working ABI.
+            assert native and (required<=native_abis<=required|{'x86'} if abi=='universal' else native_abis=={abi})
+            assert all(f'lib/{architecture}/libgojni.so' in native for architecture in native_abis)
             alignments=[]
             for name in native:
                 data=archive.read(name);assert data[:4]==b'\x7fELF'
                 wide=data[4]==2;order='<' if data[5]==1 else '>'
-                assert struct.unpack_from(order+'H',data,18)[0]=={'arm64-v8a':183,'armeabi-v7a':40,'x86_64':62}[name.split('/')[1]]
+                assert struct.unpack_from(order+'H',data,18)[0]=={'arm64-v8a':183,'armeabi-v7a':40,'x86_64':62,'x86':3}[name.split('/')[1]]
                 offset=struct.unpack_from(order+('Q' if wide else 'I'),data,32 if wide else 28)[0]
                 size,count=struct.unpack_from(order+'HH',data,54 if wide else 42)
                 for i in range(count):

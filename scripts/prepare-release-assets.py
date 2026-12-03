@@ -27,7 +27,10 @@ for element in elements:
     target = destination / f'signet-external-{version}-{abi}.apk'
     shutil.copyfile(source / filename, target)
     with target.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        checksum = hashlib.sha256()
+        while block := stream.read(1024 * 1024):
+            checksum.update(block)
+        digest = checksum.hexdigest()
     rows.append(dict(file=target.name, abi=abi, sha256=digest, bytes=target.stat().st_size))
 assert {r['abi'] for r in rows} == {'arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'}
 (destination / 'SHA256SUMS.txt').write_text(''.join(f"{r['sha256']}  {r['file']}\n" for r in rows))

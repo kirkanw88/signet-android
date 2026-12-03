@@ -4,6 +4,17 @@ import org.junit.Test
 import kotlin.test.*
 
 class AppReleaseTest {
+    @Test fun x86NeverMatchesTheX8664AssetBySubstring() {
+        assertNull(AppRelease.parse(release().toString(),listOf("x86")).apk)
+        assertTrue(AppRelease.parse(release().toString(),listOf("x86_64")).apk!!.endsWith("x86_64.apk"))
+    }
+    @Test fun x86FallsBackToUniversalWhenThereIsNoExactAsset() {
+        val metadata=release()
+        metadata.getJSONArray("assets").put(JSONObject().put("name","signet-universal.apk").put("size",100000000)
+            .put("browser_download_url","https://github.com/${AppRelease.REPOSITORY}/releases/download/v0.3.0/signet-universal.apk"))
+        assertTrue(AppRelease.parse(metadata.toString(),listOf("x86")).apk!!.endsWith("signet-universal.apk"))
+        assertTrue(AppRelease.parse(metadata.toString(),listOf("x86_64","x86")).apk!!.endsWith("x86_64.apk"))
+    }
     @Test fun externalFeedIgnoresOtherEditionsAndUntrustedOrPrereleaseEntries(){
         val external=release();val asset=external.getJSONArray("assets").getJSONObject(1)
         asset.put("name","signet-external-0.3.0-arm64-v8a.apk").put("browser_download_url","https://github.com/${AppRelease.REPOSITORY}/releases/download/v0.3.0/signet-external-0.3.0-arm64-v8a.apk")
