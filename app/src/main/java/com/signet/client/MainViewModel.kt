@@ -84,7 +84,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch(e:CancellationException) { throw e }
           catch(e:Exception) { repository.notify("Не удалось выполнить сброс") }
     } }
-    fun start() { viewModelScope.launch {probeJob?.cancelAndJoin();getApplication<Application>().startForegroundService(Intent(getApplication(), SignetVpnService::class.java))} }
+    fun start() { viewModelScope.launch {
+        probeJob?.cancelAndJoin()
+        val app=getApplication<Application>()
+        val proxy=state.value.settings.proxyOnly
+        if(proxy && android.os.Build.VERSION.SDK_INT<29){repository.notify("Proxy Only требует Android 10 или новее");return@launch}
+        if(android.net.VpnService.prepare(app)!=null){repository.notify("Необходимо разрешение Android VPN");return@launch}
+        try {
+            app.startForegroundService(Intent(app,SignetVpnService::class.java).apply{if(proxy)setAction("START_PROXY")})
+        } catch(e:Exception){repository.notify("Не удалось запустить службу подключения")}
+    } }
     fun stop() { selectionJob?.cancel(); getApplication<Application>().startService(Intent(getApplication(), SignetVpnService::class.java).setAction("STOP")) }
     private var automaticProbe=false
     fun cancelAutoProbes(){if(automaticProbe)probeJob?.cancel()}
