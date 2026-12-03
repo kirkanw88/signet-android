@@ -32,7 +32,10 @@ data class AppRelease(val version:ReleaseVersion,val page:String,val apk:String?
                 val name=asset.optString("name");val url=asset.optString("browser_download_url")
                 name.startsWith("signet-external-")==external&&name.matches(Regex("[A-Za-z0-9_.-]+\\.apk"))&&trusted(url,"download")&&URI(url).path.startsWith("/$REPOSITORY/releases/download/$tag/")&&url.endsWith("/$name")&&asset.optLong("size") in 1..250*1024*1024
             }
-            val chosen=abis.firstNotNullOfOrNull{abi->assets.firstOrNull{it.getString("name").contains(abi)}}?:assets.firstOrNull{it.getString("name").contains("universal",true)}
+            val chosen=abis.firstNotNullOfOrNull{abi->
+                val token=Regex("(^|[-_.])${Regex.escape(abi)}(?=[.-]|$)")
+                assets.firstOrNull{token.containsMatchIn(it.getString("name"))}
+            }?:assets.firstOrNull{it.getString("name").contains("universal",true)}
             val digest=chosen?.optString("digest")?.takeIf{it.matches(Regex("sha256:[a-fA-F0-9]{64}"))}?.substring(7)?.lowercase()
             return AppRelease(version,page,chosen?.getString("browser_download_url"),digest,chosen?.getLong("size")?:0)
         }

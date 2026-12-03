@@ -28,6 +28,17 @@ fun LiquidGlassFrame(
     shape:Shape=RoundedCornerShape(14.dp),
     content:@Composable ()->Unit,
 ) {
+    if(!BuildConfig.SIGNET_ACCOUNT) {
+        // Universal uses the graphite palette consistently, including its primary action.
+        // Solid themed surfaces also avoid translucent cyan tints over the star backdrop.
+        Surface(
+            onClick=onClick,enabled=enabled,modifier=modifier,shape=shape,
+            color=if(prominent)MaterialTheme.colorScheme.primary else AppColors.surface,
+            contentColor=(if(prominent)MaterialTheme.colorScheme.onPrimary else AppColors.text).copy(alpha=if(enabled)1f else .45f),
+            border=BorderStroke(1.dp,AppColors.border),
+        ) { Box { content() } }
+        return
+    }
     val dark=AppColors.dark
     val opacity=if(enabled)1f else .45f
     val tint=AppColors.accent

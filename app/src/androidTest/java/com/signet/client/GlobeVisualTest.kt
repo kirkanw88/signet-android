@@ -90,6 +90,8 @@ class GlobeVisualTest {
         compose.activityRule.scenario.onActivity { activity ->
             found=findGlobe(activity.window.decorView)
         }
+        compose.mainClock.advanceTimeBy(6000)
+        compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
         val globe=requireNotNull(found) { "Missing Android OpenGL globe" }
         compose.waitUntil(20_000){globe.globe.frameReady}
         val pitchBefore=globe.globe.renderedPitchDegrees
@@ -102,7 +104,7 @@ class GlobeVisualTest {
         val movesBefore=globe.rotationMoveCount
         compose.onNodeWithTag("home-globe").performTouchInput { swipeLeft(durationMillis=450) }
         compose.waitUntil(10_000) {
-            kotlin.math.abs(((globe.globe.renderedYawDegrees-yawBefore+540f)%360f)-180f)>3f
+            globe.rotationMoveCount>movesBefore && kotlin.math.abs(((globe.globe.renderedYawDegrees-yawBefore+540f)%360f)-180f)>3f
         }
         assertTrue("Horizontal swipe must reach OpenGL",globe.rotationMoveCount>movesBefore)
         assertTrue("Horizontal swipe must not tilt the Earth",
@@ -117,6 +119,8 @@ class GlobeVisualTest {
         compose.activityRule.scenario.onActivity { activity ->
             found=findGlobe(activity.window.decorView)
         }
+        compose.mainClock.advanceTimeBy(6000)
+        compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
         val globe=requireNotNull(found) { "Missing Android OpenGL globe" }
         compose.waitUntil(20_000){globe.globe.frameReady}
         val pitchBefore=globe.globe.renderedPitchDegrees
@@ -138,5 +142,37 @@ class GlobeVisualTest {
         if(view is GlobeView)return view
         if(view is ViewGroup)for(i in 0 until view.childCount)findGlobe(view.getChildAt(i))?.let{return it}
         return null
+    }
+
+    @Test fun themeSwitchKeepsGlobeRenderingAndHorizontalGesture()=runBlocking<Unit> {
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val repository=get<Repository>(Repository::class.java)
+        val previous=repository.awaitReady().settings
+        val directory=File(instrumentation.targetContext.getExternalFilesDir(null),"country-frames").apply{mkdirs()}
+        try {
+            compose.mainClock.advanceTimeBy(6000)
+            compose.waitUntil(20_000){compose.onAllNodesWithTag("startup-overlay").fetchSemanticsNodes().isEmpty()}
+            for(mode in listOf("light","dark","system")) {
+                repository.settings(repository.state.value.settings.copy(theme=mode))
+                compose.waitForIdle()
+                var globe:GlobeView?=null
+                compose.activityRule.scenario.onActivity{globe=findGlobe(it.window.decorView)}
+                val view=requireNotNull(globe)
+                compose.waitUntil(20_000){view.globe.frameReady}
+                val moves=view.rotationMoveCount
+                val yaw=view.globe.renderedYawDegrees
+                compose.onNodeWithTag("home-globe").performTouchInput{swipeLeft(durationMillis=450)}
+                compose.waitUntil(10_000){view.rotationMoveCount>moves&&kotlin.math.abs(((view.globe.renderedYawDegrees-yaw+540f)%360f)-180f)>3f}
+                compose.onNodeWithTag("home-connect").assertExists()
+                // GLES and Compose use different frame pipelines. Semantics/renderer state
+                // can be ready before SurfaceFlinger has presented both updated surfaces.
+                compose.mainClock.advanceTimeBy(2000)
+                compose.waitForIdle()
+                Thread.sleep(2000)
+                val screenshot=File(directory,"theme-$mode.png")
+                assertTrue(UiDevice.getInstance(instrumentation).takeScreenshot(screenshot))
+                assertTrue(screenshot.length()>10_000)
+            }
+        } finally {repository.settings(previous)}
     }
 }

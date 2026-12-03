@@ -1,0 +1,43 @@
+{
+  "sourceCommit": "5e9078b2ff1733e97a060ddadfbf7c1b229da4b5",
+  "date": "2026-12-03",
+  "dependencyVerification": "strict",
+  "jvm": {
+    "core": {
+      "tests": 112,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "signet": {
+      "tests": 28,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "external": {
+      "tests": 42,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "lint": {
+    "signet": {
+      "Error": 0,
+      "Fatal": 0,
+      "Warning": 57
+    },
+    "external": {
+      "Error": 0,
+      "Fatal": 0,
+      "Warning": 57
+    }
+  },
+  "checksLog": ".gradle/stability-final-checks-5e9078b.log",
+  "checks": "PASS: 147 tasks, 38 executed, 109 up-to-date, 6m10s",
+  "releaseExternalLog": ".gradle/stability-final-External-5e9078b.log",
+  "releaseSignetLog": ".gradle/stability-final-Signet-5e9078b.log",
+  "release": "PASS: 3m16s External, 3m20s Signet; independently verified 8 APKs",
+  "hardwareRuntime": "NOT RUN: no attached device"
+}

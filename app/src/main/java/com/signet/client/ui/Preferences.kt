@@ -38,6 +38,10 @@ private val SecondaryInk:Color @Composable get()=AppColors.muted
 private val Accent:Color @Composable get()=AppColors.accent
 
 @Composable fun Preferences(state:AppState,model:MainViewModel,subscriptions:()->Unit,servers:()->Unit,openDiagnostics:Boolean,diagnosticsHandled:()->Unit,close:()->Unit) {
+    if(!BuildConfig.SIGNET_ACCOUNT){
+        UniversalPreferences(state,model,openDiagnostics,diagnosticsHandled,close)
+        return
+    }
     var resetChoice by remember { mutableStateOf<Boolean?>(null) }
     var section by rememberSaveable { mutableStateOf("main") }
     var apps by rememberSaveable{mutableStateOf(false)}
@@ -49,6 +53,10 @@ private val Accent:Color @Composable get()=AppColors.accent
     val s=state.settings;val context=LocalContext.current;val scope=rememberCoroutineScope()
     var dns by remember(s.dns){mutableStateOf(s.dns)}
     var health by remember(s.connectionCheckUrl){mutableStateOf(s.connectionCheckUrl)}
+    var proxyPort by remember(s.proxyPort){mutableStateOf(s.proxyPort.toString())}
+    val vpn by model.vpn.collectAsStateWithLifecycle()
+    val proxyAccess by VpnState.proxyAccess.collectAsStateWithLifecycle()
+    var revealProxyPassword by remember(proxyAccess){mutableStateOf(false)}
     val update by model.updates.state.collectAsStateWithLifecycle()
     val report by model.diagnostic.collectAsStateWithLifecycle()
     val logLines by ConnectionLog.entries.collectAsStateWithLifecycle()
@@ -68,17 +76,6 @@ private val Accent:Color @Composable get()=AppColors.accent
         when(section){
             "main"->{
                 SettingsCard { MenuItem(Icons.Outlined.DeleteOutline,"Сброс","Частичный или полный сброс",{section="reset"}, destructive=true) }
-                if(!BuildConfig.SIGNET_ACCOUNT){
-                    // Category-level navigation adapted for Universal. No placeholder/inert actions.
-                    SettingsCard {
-                        MenuItem(Icons.Outlined.Palette,"Внешний вид","Тема и анимация глобуса",{section="appearance"})
-                        MenuItem(Icons.Outlined.VpnKey,"Подключение","Автоподключение, восстановление и защита",{section="connection"})
-                        MenuItem(Icons.Outlined.Route,"Сеть и маршрутизация","DNS, приложения и Xray JSON",{section="routing"})
-                        MenuItem(Icons.Outlined.Speed,"Ping","Настройка проверки задержки серверов",{section="subscription-options"})
-                        MenuItem(Icons.Outlined.Troubleshoot,"Диагностика","Проверка соединения, журнал и отчёт",{section="diagnostics";model.diagnostics()})
-                        MenuItem(Icons.Outlined.Info,"О приложении","Версия, обновления и исходный код",{section="about"})
-                    }
-                } else {
                     SettingsCard {
                         MenuItem(Icons.Outlined.CreditCard,"Подписки","Добавить, отсканировать QR или обновить",subscriptions)
                         MenuItem(Icons.Outlined.Public,"Серверы","Выбрать локацию и измерить задержку",servers)
@@ -93,7 +90,6 @@ private val Accent:Color @Composable get()=AppColors.accent
                         MenuItem(Icons.Outlined.Article,"Журнал подключения","Логирование, просмотр и экспорт",{section="logs"})
                     }
                     Text("Signet VPN ${BuildConfig.VERSION_NAME}",fontSize=14.sp,color=SecondaryInk,modifier=Modifier.padding(8.dp))
-                }
             }
             "reset"->{
                 SettingsCard {
@@ -101,36 +97,31 @@ private val Accent:Color @Composable get()=AppColors.accent
                     GlassButton(onClick={resetChoice=true},modifier=Modifier.fillMaxWidth()){Text("Полный сброс",color=MaterialTheme.colorScheme.error)}
                 }
             }
-            "subscription-options"->{
-                SettingsCard {
-                    MenuItem(Icons.Outlined.Speed,"Настройки Ping",
-                        "Via Proxy, тайм-аут и параллельные проверки",{probes=true})
-                }
-                SettingsCard {
-                    SettingsToggle("Ping при запуске","Измерять задержку серверов при открытии",
-                        s.probes.pingOnLaunch){model.save(s.copy(probes=s.probes.copy(pingOnLaunch=it)))}
-                    SettingsToggle("Периодическая проверка","Проверять выбранный сервер с интервалом",
-                        s.probes.automatic){model.save(s.copy(probes=s.probes.copy(automatic=it)))}
-                }
-            }
-            "about"->{
-                SettingsCard {
-                    SettingsHeading("Signet Universal")
-                    Text("Версия ${BuildConfig.VERSION_NAME}",color=Ink,fontSize=16.sp,
-                        modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    Text("Android · Xray-core",color=SecondaryInk,fontSize=12.sp,
-                        modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    MenuItem(Icons.Outlined.SystemUpdate,"Проверить обновления",
-                        update.available?.let{"Доступна версия ${it.version}"}?:"Проверить доступную версию",
-                        {section="updates"})
-                    MenuItem(Icons.Outlined.Code,"Исходный код",
-                        "Репозиторий проекта",{
-                            context.startActivity(Intent(Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://github.com/kirkanw88/signet-android")))
-                        })
-                }
-            }
             "connection"->{
+                if(android.os.Build.VERSION.SDK_INT>=29) SettingsCard {
+                    SettingsHeading("Режим подключения")
+                    val editable=vpn.phase in setOf(VpnPhase.DISCONNECTED,VpnPhase.ERROR)&&!vpn.tunActive&&proxyAccess==null
+                    Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        FilterChip(!s.proxyOnly,{model.save(s.copy(proxyOnly=false))},label={Text("VPN")},enabled=editable)
+                        FilterChip(s.proxyOnly,{model.save(s.copy(proxyOnly=true,connectOnBoot=false))},label={Text("Proxy Only")},enabled=editable)
+                    }
+                    if(!editable)Text("Для смены режима отключите соединение.",fontSize=12.sp,color=SecondaryInk,modifier=Modifier.padding(8.dp))
+                    if(s.proxyOnly){
+                        Text("Только приложения с настроенным прокси. Остальной трафик не защищён VPN.",fontSize=13.sp,color=SecondaryInk,modifier=Modifier.padding(8.dp))
+                        OutlinedTextField(proxyPort,{proxyPort=it.filter(Char::isDigit).take(5)},label={Text("Локальный порт")},singleLine=true,enabled=editable,modifier=Modifier.fillMaxWidth().padding(6.dp))
+                        GlassButton(onClick={
+                            val port=proxyPort.toIntOrNull()
+                            if(port!=null && port in 1024..65535)model.save(s.copy(proxyPort=port))
+                            else model.repository.notify("Допустимый порт: 1024–65535")
+                        },enabled=editable,modifier=Modifier.fillMaxWidth().padding(6.dp)){Text("Сохранить порт")}
+                    }
+                    proxyAccess?.let { access->
+                        Text("SOCKS5 / HTTP · 127.0.0.1:"+access.port,color=Ink,modifier=Modifier.padding(8.dp))
+                        Text("Логин: "+access.username,color=Ink,modifier=Modifier.padding(horizontal=8.dp))
+                        if(revealProxyPassword)SelectionContainer{Text("Пароль: "+access.password,color=Ink,modifier=Modifier.padding(8.dp))}
+                        TextButton(onClick={revealProxyPassword=!revealProxyPassword}){Text(if(revealProxyPassword)"Скрыть пароль" else "Показать пароль")}
+                    }
+                }
                 if (EngineFactory.rustAvailable) SettingsCard {
                     SettingsHeading("Сетевое ядро")
                     SettingsToggle("Rust (экспериментально)",
@@ -139,6 +130,8 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
                 SettingsCard {
                     SettingsToggle("Подключаться при открытии","Использовать выбранный сервер",s.autoConnect){model.save(s.copy(autoConnect=it))}
+                    if(!s.proxyOnly)SettingsToggle("Подключаться после перезагрузки","Только при ранее выданном разрешении VPN",s.connectOnBoot){model.save(s.copy(connectOnBoot=it))}
+                    SettingsToggle("Обновлять GeoIP и GeoSite","Ежедневно через сеть без тарификации; при следующем подключении",s.geoAutoUpdate){model.save(s.copy(geoAutoUpdate=it))}
                     SettingsToggle("Восстанавливать соединение","При смене Wi-Fi или мобильной сети",s.reconnect){model.save(s.copy(reconnect=it))}
                     MenuItem(Icons.Outlined.Security,"Системные настройки VPN","Постоянный VPN и блокировка без VPN",{context.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS))})
                     if(BuildConfig.SIGNET_ACCOUNT)MenuItem(Icons.Outlined.Speed,"Настройки Ping","Режим, адрес и интервалы проверок",{probes=true})
@@ -150,6 +143,15 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
             }
             "routing"->{
+                SettingsCard {
+                    SettingsHeading("Маршрутизация")
+                    com.signet.core.RoutingPresets.choices.forEach { (preset,title) ->
+                        Row(Modifier.fillMaxWidth().clickable { model.save(s.copy(routingPreset=preset)) }.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(s.routingPreset==preset,{model.save(s.copy(routingPreset=preset))})
+                            Text(title,color=Ink,fontSize=14.sp)
+                        }
+                    }
+                }
                 SettingsCard {
                     SettingsHeading("DNS")
                     OutlinedTextField(dns,{dns=it},label={Text("Резервный DNS · IP")},singleLine=true,modifier=Modifier.fillMaxWidth().padding(6.dp))
@@ -234,6 +236,111 @@ private val Accent:Color @Composable get()=AppColors.accent
         else runCatching{NativeCore.call("testXray",org.json.JSONObject().put("xrayJson",routeText));state.server?.id?.let{model.repository.edit(it,routeText)};model.repository.notify("Проверено ядром и сохранено");withContext(Dispatchers.Main){editor=false}}
             .onFailure{model.repository.notify("Конфигурация не прошла проверку")}
     }},{editor=false})
+}
+
+@Composable
+private fun UniversalPreferences(
+    state:AppState,model:MainViewModel,openLog:Boolean,logHandled:()->Unit,close:()->Unit
+) {
+    val settings=state.settings
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val update by model.updates.state.collectAsStateWithLifecycle()
+    var logs by rememberSaveable { mutableStateOf(false) }
+    var apps by rememberSaveable { mutableStateOf(false) }
+    var reset by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(openLog){if(openLog){logs=true;logHandled()}}
+    BackHandler { if(logs)logs=false else close() }
+
+    Column(Modifier.fillMaxSize().padding(horizontal=14.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick={if(logs)logs=false else close()}){
+                Icon(Icons.Outlined.ArrowBack,"Назад")
+            }
+            Text(if(logs)"Журнал подключения" else "Настройки",style=MaterialTheme.typography.titleLarge)
+        }
+        if(logs){
+            val entries by ConnectionLog.entries.collectAsStateWithLifecycle()
+            val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+                if(uri!=null)scope.launch(Dispatchers.IO){
+                    runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(ConnectionLog.export())} }
+                }
+            }
+            Row {
+                TextButton(onClick={
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Signet connection log",ConnectionLog.export()))
+                    model.repository.notify("Журнал скопирован")
+                },enabled=entries.isNotEmpty()){Text("Копировать")}
+                TextButton(onClick={export.launch("signet-connection-log.txt")},enabled=entries.isNotEmpty()){Text("Экспорт")}
+                IconButton(onClick=ConnectionLog::clear,enabled=entries.isNotEmpty()){Icon(Icons.Outlined.DeleteOutline,"Очистить журнал")}
+            }
+            androidx.compose.foundation.lazy.LazyColumn {
+                if(entries.isEmpty())item { Text("Событий пока нет",Modifier.padding(12.dp)) }
+                items(entries.size) { index ->
+                    SelectionContainer {
+                        Text(entries[index],Modifier.padding(horizontal=8.dp,vertical=3.dp),
+                            fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }else Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement=Arrangement.spacedBy(8.dp)
+        ){
+            SettingsCard {
+                SettingsChoice("Оформление",settings.theme,linkedMapOf(
+                    "dark" to "Тёмное","light" to "Светлое","system" to "Системное"
+                )) { model.save(settings.copy(theme=it)) }
+                SettingsChoice("Маршрутизация",settings.routingPreset,
+                    com.signet.core.RoutingPresets.choices.filterKeys{it!="custom"}) {
+                    model.save(settings.copy(routingPreset=it))
+                }
+                MenuItem(Icons.Outlined.Apps,"Приложения","",{apps=true})
+                SettingsToggle("Автоподключение","",settings.autoConnect||settings.connectOnBoot) {
+                    model.save(settings.copy(autoConnect=it,connectOnBoot=it))
+                }
+            }
+            SettingsCard {
+                MenuItem(Icons.Outlined.SystemUpdate,if(update.checking)"Проверяем обновления…" else "Проверить обновления","",
+                    {model.checkUpdates()},enabled=!update.checking)
+                MenuItem(Icons.Outlined.Article,"Журнал подключения","",{logs=true})
+            }
+            SettingsCard {
+                MenuItem(Icons.Outlined.Restore,"Частичный сброс","",{reset=false},destructive=true)
+                MenuItem(Icons.Outlined.DeleteOutline,"Полный сброс","",{reset=true},destructive=true)
+            }
+            Text("Версия ${BuildConfig.VERSION_NAME}",Modifier.padding(horizontal=8.dp,vertical=12.dp),
+                color=SecondaryInk,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+    if(apps)ApplicationsScreen(model){apps=false}
+    reset?.let { full ->
+        AlertDialog(onDismissRequest={reset=null},title={Text(if(full)"Полный сброс?" else "Частичный сброс?")},
+            text={Text(if(full)"Подписки и журнал будут удалены." else "Настройки будут восстановлены.")},
+            confirmButton={TextButton(onClick={reset=null;model.reset(full)}){Text("Сбросить")}},
+            dismissButton={TextButton(onClick={reset=null}){Text("Отмена")}})
+    }
+}
+
+@Composable
+private fun SettingsChoice(title:String,value:String,choices:Map<String,String>,select:(String)->Unit){
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{expanded=true}.padding(horizontal=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
+            Text(choices[value]?:"Сохранённая",color=SecondaryInk,style=MaterialTheme.typography.bodySmall,
+                modifier=Modifier.weight(1f,fill=false))
+            Icon(Icons.Outlined.ExpandMore,null,tint=SecondaryInk)
+        }
+        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+            choices.forEach { (key,label) ->
+                DropdownMenuItem(text={Text(label)},onClick={expanded=false;select(key)},
+                    trailingIcon={if(value==key)Icon(Icons.Outlined.Check,null)})
+            }
+        }
+    }
 }
 
 @Composable private fun SettingsCard(content:@Composable ColumnScope.()->Unit){

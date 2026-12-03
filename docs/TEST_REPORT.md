@@ -1,3 +1,107 @@
+# Signet Universal 0.2.29 — кандидат, проверка 03.12.2026
+
+**Не стабильный релиз.** [Изменения](RELEASE_0_2_29.md),
+[производительность](PERFORMANCE_0_2_29.md),
+[не закрытые требования и ограничения](KNOWN_LIMITATIONS_0_2_29.md).
+Рабочая ветка `feature/stability-0.2.27`, [PR #14](https://github.com/kirkanw88/signet-android/pull/14).
+Universal: code 290000, package `com.signet.client.external`; Signet: 0.2.6/code 8.
+
+## Подтверждённые результаты и незавершённые проверки
+
+| Проверка | Фактический результат |
+|---|---|
+| Исходная точка | HEAD совпал с 5ad617474228778ede33d823b3422ccdf9656993; более поздние изменения не затёрты |
+| Исходный CI | [#227](https://github.com/kirkanw88/signet-android/actions/runs/47052144070): Build + Runtime PASS |
+| CI первых исправлений | [#228](https://github.com/kirkanw88/signet-android/actions/runs/47057132000): Build + Runtime PASS; это промежуточный код 0dc5d3c, не доказательство новых функций |
+| Итоговые локальные JVM | Core 112, Signet 28, Universal 42: 182 tests, failures/errors/skipped 0 |
+| Итоговые Lint / Debug | Debug обеих редакций, AndroidTest APK и оба Lint PASS; финальный срез 5e9078b: 147 задач, 38 executed / 109 up-to-date, 6m10s. Lint: 0 errors/fatal, по 57 warnings; они не скрывались. Отдельный полный cold-cache прогон описан ниже |
+| Итоговые Release | Universal и Signet PASS; 8/8 APK прошли проверку package/version, подписи v2, ZIP/ELF 16 KiB, native ABI. Сертификат сохранён: 8158ed1e88c0d5e485abed87d63209f295021a482fc6c51d108e44fdce0448b1 |
+| Локальный транспортный стенд | 17/17 PASS: VLESS, RAW/TLS, TLS/Vision, Reality/Vision, пустой shortId, XHTTP packet-up/auto/stream-up/stream-one, Hysteria2, XDrive, MASQUE H2/H3, четыре Remnawave-шаблона, включая реальный vk-reserve при неверном UUID основного профиля. Настоящие TCP/HTTPS/UDP DNS, отклонение неверного TLS-имени; [JSON](../tests/evidence/transport-host/transport-host.json) |
+| Текущий CI | [#241](https://github.com/kirkanw88/signet-android/actions/runs/47083275391), срез 5e9078b: Build + Runtime PASS. 9 UI + 20 native/transport + 9 security/Geo/automation, обе фазы обновления по 1 тесту; все 40 вызовов имеют STATUS_CODE 0, пропусков нет. 12/12 вариантов экрана/шрифта PASS, финальный ANR не обнаружен |
+| Пустой Gradle cache | PASS в отдельном `.gradle/clean-029-final-home`: strict, `--rerun-tasks`, 147/147 executed, 10m36s. Home создан пустым, исходный рабочий cache не копировался; после исправления рассинхронизации классов проверка повторена последовательно с уже загруженными в этом home проверенными зависимостями |
+| Локальный Android | AVD API 36 не загрузился; локальных runtime PASS не заявляется |
+| Android 8–15 и реальные arm ABI | NOT RUN; упаковка ABI не означает исполнение на устройстве |
+| Энергопотребление | NOT MEASURED; физического телефона нет |
+| Изоляция VPN / восстановление VPN IPC | NOT IMPLEMENTED; Geo/Ping IPC не заменяют VPN IPC |
+| Релиз / main / инфраструктура | Публикация, merge и изменения production не выполнялись |
+
+В CI добавлены обязательные проверки: 9 UI, 20 native/transport, 9 security/Geo
+и двухфазный тест реальной установки 0.2.26 → 0.2.29 с сохранением HWID,
+подписки, выбранного сервера, избранного, настроек и истории. Результаты
+подтверждены завершённым выводом CI #241 и проверенным архивом его артефактов.
+
+[Локальные проверки](../tests/evidence/0.2.29/checks.json),
+[контроль восьми APK](../tests/evidence/0.2.29/apk-verification.json),
+[CI и артефакты](../tests/evidence/0.2.29/ci.json),
+[PSS/RSS](PERFORMANCE_0_2_29.md), [коммиты](COMMITS_0_2_29.md).
+Вручную просмотрены снимки [dark](../tests/evidence/0.2.29/theme-dark.png),
+[light](../tests/evidence/0.2.29/theme-light.png),
+[system](../tests/evidence/0.2.29/theme-system.png): после ожидания кадров
+планета, шапка и кнопка видны; текст кнопки использует контрастный цвет темы.
+
+[CI #240](https://github.com/kirkanw88/signet-android/actions/runs/47080400343)
+полностью прошёл на 735bdf4: Build, обе фазы обновления по 1 тесту,
+9 UI, 20 native, 9 security, 12/12 конфигураций экрана и шрифта до 2.0.
+Просмотр снимков затем выявил недостаточный контраст белой надписи на светлой
+primary-кнопке в тёмной теме; используется цвет onPrimary из темы.
+Снимки смены тем дополнены ожиданием презентации кадров Compose/GLES.
+Последующее исправление прошло в #241; #240 не выдаётся за его тест.
+
+## APK и воспроизводимость
+
+Исходники установочных локальных APK: 5e9078b. В `dist/release-assets` находятся
+четыре файла `signet-external-0.2.29-{arm64-v8a,armeabi-v7a,x86_64,universal}.apk`,
+`SHA256SUMS.txt` и `build-metadata.json`. ARM64 также скопирован в
+`dist/universal-arm64/Signet-Universal-0.2.29-arm64-v8a.apk`.
+SHA-256 ARM64: `c092c76d377b88a97b1140bb2d1c17770a833b3e2ad038c6de93d67dca887f29`.
+Сертификат сверён с сохранёнными данными выпуска 0.2.17 и совпал.
+Release Universal: 3m16s, Signet: 3m20s; подпись/ABI/ZIP и ELF 16 KiB PASS 8/8.
+
+CI ZIP: [четыре Universal APK и суммы](https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15707494825),
+[ARM64](https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15707993936),
+[все APK обеих редакций](https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15709085388),
+[runtime evidence](https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15709475060).
+Срок хранения CI-артефактов — до 03.03.2027. CI использовал тестовый ключ runner;
+для установки поверх прежнего локального выпуска предназначены локальные APK
+с исходным сертификатом. Ошибку несовпадения подписи обходить нельзя.
+
+Усилены сценарии: повторный reconnect, быстрые STOP/START с защитой поколения
+команды, экран/разблокировка, потеря/восстановление
+сети при сохранённом TUN, неверный пароль SOCKS5, аутентифицированный UDP DNS,
+занятый порт и повторный запуск прокси; отклонение APK другой версии/пакета;
+проверка подписи/ABI в JVM; реальные SELECT/STATUS/CONNECT/TOGGLE/DISCONNECT и
+отозванный ключ автоматизации без передачи паролей; нативная проверка
+Geo и откат/очистка поколений без удаления используемых файлов.
+
+Все Gradle-вызовы используют строгую проверку зависимостей. Репозитории Maven
+и verification-metadata.xml не ослаблялись; новых непроверенных checksum нет.
+Build [#232](https://github.com/kirkanw88/signet-android/actions/runs/47063335066)
+не смог разрешить Kotlin Gradle plugin при cache miss; аудит Maven Central
+зафиксировал HTTP 429. Ошибки checksum в этом логе нет. Восстановление кэша
+дополнено предыдущим ключом той же платформы/задачи; все восстановленные байты
+по-прежнему проверяются текущими строгими метаданными перед использованием.
+Runtime #233 скомпилировал новые APK, но остановился до Android-тестов на
+ошибочном пути подготовки baseline: native-source.json создаётся в корневом
+assets, а не app/src/main/assets. Baseline использует AAR и два Geo-файла;
+лишний путь удалён из команды копирования. Это ошибка стенда, не PASS runtime.
+В #234 baseline APK собрался и установился, но JUnit отклонил метод теста
+обновления: Kotlin вывел возвращаемый тип из File.delete() вместо void.
+У runBlocking задан явный Unit. Верификатор universal дополнен фактически
+поддерживаемым x86: все четыре набора содержат Go JNI и проходят ELF/ZIP 16 KiB;
+исключать рабочую архитектуру ради предположения валидатора не требуется.
+В [#237](https://github.com/kirkanw88/signet-android/actions/runs/47076074568)
+Build PASS и обе фазы реального обновления PASS. UI 7/8: восстановление отсутствующего
+selected из JSON давало пустую строку; при очистке UI-фикстуры строгий select
+отклонял её. Исправлена нормализация при загрузке, проверка доступности select
+сохранена. Native/security этого прогона не достигнуты и не засчитываются.
+Первая попытка отдельного cold-cache прогона была остановлена при нехватке RAM
+на Windows-хосте с 8 GiB; это не ошибка контрольной суммы и не PASS проверки.
+
+Ниже сохранены исторические отчёты прежних версий; их результаты не следует
+приписывать текущему кандидату.
+
+---
+
 # Signet VPN 0.2.17 — проверка 19.11.2026
 
 Universal external, code 19. [Изменения](RELEASE_0_2_17.md): обычные локальные фотографии вместо спутниковых tiles, свайпы планеты, переключение фото/планеты, [обзор интерфейса](UI_REVIEW_0_2_17.md).

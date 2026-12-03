@@ -31,13 +31,48 @@ class TemplateTransportTest {
     @Test fun remnawaveAutoBalancer()=verify("remnawave-auto")
     @Test fun remnawaveSplitRules()=verify("remnawave-split")
     @Test fun remnawaveDefaultRenderedTemplate()=verify("remnawave-default")
+    @Test fun remnawaveUsesVkReserveWhenPrimaryCannotAuthenticate()=verify("remnawave-fallback")
+    @Test fun rawTls()=verify("raw-tls")
+    @Test fun tlsVision()=verify("tls-vision")
+    @Test fun realityWithEmptyShortId()=verify("reality-empty-sid")
+    @Test fun xhttpAuto()=verify("xhttp-auto")
+    @Test fun xhttpTls()=verify("xhttp-tls")
+    @Test fun xhttpStreamUp()=verify("xhttp-stream-up")
+    @Test fun xhttpStreamOne()=verify("xhttp-stream-one")
+    @Test fun hysteria2()=verify("hysteria2")
+
+    @Test fun pingSeparatesCarrierTlsFromTargetCertificateAcrossWorkers()=runBlocking<Unit> {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
+        val options=com.signet.core.ProbeSettings(mode=com.signet.core.ProbeMode.OUTBOUND,
+            url="https://198.18.0.2:18443/",timeoutMs=12000)
+        val fixtures=JSONObject(instrumentation.context.assets.open("local-profiles.json").bufferedReader().use{it.readText()})
+        val raw=fixtures.getJSONObject("profiles").getJSONObject("raw-tls")
+        val tls=raw.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        val valid=com.signet.core.Profiles.parseJson(raw.toString()).single()
+        tls.put("serverName","incorrect.signet.test")
+        val invalid=com.signet.core.Profiles.parseJson(raw.toString()).single()
+        suspend fun measure(profile:com.signet.core.Server,worker:Int):ProbeMeasurement =
+            Probes.measureDetailed(context,listOf(profile),options,worker=worker).getValue(profile.id)
+        val single=measure(valid,0)
+        assertEquals("Trusted carrier must reach the independently untrusted target", "TARGET_CERTIFICATE",single.status)
+        assertNull(single.delay)
+        for(parallelism in listOf(2,4,8)) coroutineScope {
+            (1..parallelism).map { worker -> async {
+                val badCarrier = worker == 2
+                val result = measure(if(badCarrier)invalid else valid,worker)
+                assertEquals("worker=$worker concurrency=$parallelism",
+                    if(badCarrier)"CARRIER_TLS" else "TARGET_CERTIFICATE",result.status)
+                assertNull(result.delay)
+            } }.awaitAll()
+        }
+    }
 
     private fun verify(name:String)=runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
         assertNull("VPN consent must be granted by the emulator fixture",VpnService.prepare(context))
         val fixtures=JSONObject(instrumentation.context.assets.open("local-profiles.json").bufferedReader().use{it.readText()})
         val config=fixtures.getJSONObject("profiles").getJSONObject(name)
-        if(name=="masque-h3")config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings").put("address","10.0.2.2")
+        if(name in setOf("masque-h3","hysteria2"))config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings").put("address","10.0.2.2")
         val repository=get<Repository>(Repository::class.java);repository.awaitReady()
         val previousSettings=repository.state.value.settings
         // geosite:google intentionally blocks gstatic; choose an allowed HTTPS health target.
@@ -52,6 +87,51 @@ class TemplateTransportTest {
             val status=withTimeout(55_000){VpnState.status.first{it.phase==VpnPhase.CONNECTED||it.phase==VpnPhase.ERROR}}
             assertEquals("$name: ${status.error}",VpnPhase.CONNECTED,status.phase)
             assertTrue(http("allowed.signet.test").contains("signet-local-lab"))
+            if(name=="remnawave-auto") {
+                // Exercise command cancellation while an earlier native session is being replaced.
+                val before=VpnState.status.value.since
+                repeat(3) {
+                    context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("SWITCH_SERVER"))
+                    delay(80)
+                }
+                val reconnected=withTimeout(70_000) { VpnState.status.first {
+                    (it.phase==VpnPhase.CONNECTED&&it.since>before)||it.phase==VpnPhase.ERROR
+                } }
+                assertEquals("Repeated reconnect failed",VpnPhase.CONNECTED,reconnected.phase)
+                assertTrue("Traffic after repeated reconnect",http("allowed.signet.test").contains("signet-local-lab"))
+                val beforeStopStart=VpnState.status.value.since
+                context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+                context.startForegroundService(Intent(context,SignetVpnService::class.java))
+                val restarted=withTimeout(70_000){VpnState.status.first{
+                    (it.phase==VpnPhase.CONNECTED&&it.since>beforeStopStart)||it.phase==VpnPhase.ERROR
+                }}
+                assertEquals("Rapid STOP/START failed",VpnPhase.CONNECTED,restarted.phase)
+                delay(3500)
+                assertTrue("Stale STOP closed the new session",NativeCore.call("getXrayState").optBoolean("running"))
+                assertTrue("Traffic after rapid STOP/START",http("allowed.signet.test").contains("signet-local-lab"))
+                fun shell(command:String)=ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                try {
+                    shell("input keyevent 223");delay(1200)
+                    shell("input keyevent 224");shell("wm dismiss-keyguard");delay(1800)
+                    assertTrue("Traffic after screen-off/unlock",http("allowed.signet.test").contains("signet-local-lab"))
+                    assertEquals("Auto policy changed during recovery",original,repository.state.value.server!!.config)
+                } finally {shell("input keyevent 224");shell("wm dismiss-keyguard")}
+                val connectedAt=VpnState.status.value.since
+                try {
+                    shell("svc wifi disable");shell("svc data disable")
+                    val waiting=withTimeout(20_000){VpnState.status.first{it.phase==VpnPhase.RECONNECTING}}
+                    assertTrue("Network loss dropped the leak-guard TUN",waiting.tunActive)
+                    val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
+                    assertTrue("Android no longer owns the VPN network",manager.allNetworks.any {
+                        manager.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
+                    })
+                } finally {shell("svc data enable");shell("svc wifi enable")}
+                val restored=withTimeout(70_000){VpnState.status.first{
+                    (it.phase==VpnPhase.CONNECTED&&it.since>connectedAt)||it.phase==VpnPhase.ERROR
+                }}
+                assertEquals("Network restoration failed",VpnPhase.CONNECTED,restored.phase)
+                assertTrue("Traffic after network restoration",http("allowed.signet.test").contains("signet-local-lab"))
+            }
             // HTTPS through an address reachable only via the fixture's VPN routing.
             val certificates=fixtures.getJSONArray("ca");val pem=(0 until certificates.length()).joinToString("\n"){certificates.getString(it)}
             val ca=CertificateFactory.getInstance("X.509").generateCertificate(pem.byteInputStream())
@@ -68,7 +148,7 @@ class TemplateTransportTest {
                 val response=DatagramPacket(ByteArray(4096),4096);socket.receive(response)
                 assertEquals(0x12,response.data[0].toInt());assertEquals(0x34,response.data[1].toInt())
             }
-            if(name in setOf("remnawave-auto","remnawave-split"))assertFalse("Sniffed domain must be blocked",runCatching{http("blocked.signet.test").contains("signet-local-lab")}.getOrDefault(false))
+            if(name in setOf("remnawave-auto","remnawave-split","remnawave-fallback"))assertFalse("Sniffed domain must be blocked",runCatching{http("blocked.signet.test").contains("signet-local-lab")}.getOrDefault(false))
             if(name=="remnawave-split") {
                 for(domain in listOf("google.com","www.gstatic.com"))assertFalse("geosite:google must block $domain",runCatching{http(domain).contains("signet-local-lab")}.getOrDefault(false))
                 assertTrue("GeoIP private must use the physical direct outbound",http("direct.signet.test","10.0.2.2").contains("signet-local-lab"))

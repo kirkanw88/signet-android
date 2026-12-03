@@ -25,4 +25,26 @@ class ProfilesTest {
     @Test fun autoRequiresExplicitDeliveredElement(){assertFalse(Profiles.parseJson(JSONObject(json).put("remarks","Automatically fast").toString()).single().isAuto);assertTrue(Profiles.parseJson(JSONObject(json).put("signet",JSONObject().put("selectionMode","auto").put("profileId","auto-v1")).toString()).single().isAuto)}
     @Test fun sphereCoordinatesAndAntimeridian(){assertContentEquals(floatArrayOf(0f,0f,1f),Geography.point(0.0,0.0));assertTrue(kotlin.math.abs(Geography.point(90.0,0.0)[1]-1)<.0001);assertContentEquals(Geography.point(0.0,-180.0).map{if(kotlin.math.abs(it)<.0001)0f else it}.toFloatArray(),Geography.point(0.0,180.0).map{if(kotlin.math.abs(it)<.0001)0f else it}.toFloatArray());assertEquals(181f,Geography.approach(179f,-179f,1f));assertFails{Geography.point(91.0,0.0)}}
     @Test fun runtimeNeverMutatesOriginal(){val s=Profiles.parseJson(json).single();val before=s.config;Profiles.runtime(s,42,12345,"/tmp","1.1.1.1");assertEquals(before,s.config)}
+
+    @Test fun proxyRuntimePreservesAutoAndUsesAuthenticatedLoopbackWithoutTun(){
+        val original=JSONObject(json).put("remarks","AUTO")
+        val server=Profiles.parseJson(original.toString()).single()
+        val r=Profiles.proxyRuntime(server,10808,12345,"/tmp","1.1.1.1","test","test-password")
+        assertFalse(r.getJSONObject("env").has("xray.tun.fd"))
+        val inbound=r.getJSONArray("inbounds").getJSONObject(0)
+        assertEquals(1,r.getJSONArray("inbounds").length())
+        assertEquals("mixed",inbound.getString("protocol"))
+        assertEquals("127.0.0.1",inbound.getString("listen"))
+        assertEquals(10808,inbound.getInt("port"))
+        assertEquals("password",inbound.getJSONObject("settings").getString("auth"))
+        assertTrue(inbound.getJSONObject("settings").getBoolean("udp"))
+        for(key in listOf("routing","outbounds","dns"))assertEquals(original.get(key).toString(),r.get(key).toString())
+        assertEquals(original.toString(),server.config)
+    }
+    @Test fun proxyRuntimeRejectsInvalidPortsAndEmptyCredentials(){
+        val s=Profiles.parseJson(json).single()
+        assertFails { Profiles.proxyRuntime(s,80,12345,"/tmp","1.1.1.1","test","password") }
+        assertFails { Profiles.proxyRuntime(s,10808,10808,"/tmp","1.1.1.1","test","password") }
+        assertFails { Profiles.proxyRuntime(s,10808,12345,"/tmp","1.1.1.1","test","") }
+    }
 }

@@ -16,6 +16,26 @@ import javax.net.ssl.*
 
 /** Real local TLS, no public VPN endpoint or additional test library. */
 class ConnectionHealthTest {
+    @Test fun recoveryIgnoresUnrelatedNetworkCallbacks() {
+        assertEquals(RecoveryDecision.NONE, recoveryDecision(VpnPhase.CONNECTED, false, false))
+        assertEquals(RecoveryDecision.RECONNECT, recoveryDecision(VpnPhase.CONNECTED, true, false))
+    }
+    @Test fun unlockChecksHealthyTunnelBeforeRestart() {
+        assertEquals(RecoveryDecision.CHECK, recoveryDecision(VpnPhase.CONNECTED, false, true))
+        assertEquals(RecoveryDecision.RECONNECT, recoveryDecision(VpnPhase.ERROR, false, true))
+    }
+    @Test fun recoveryDoesNotInterruptStartupOrExplicitStop() {
+        for (phase in listOf(VpnPhase.CONNECTING, VpnPhase.DISCONNECTING, VpnPhase.DISCONNECTED))
+            assertEquals(RecoveryDecision.NONE, recoveryDecision(phase, true, true))
+    }
+    @Test fun restoredLinkResumesSessionWaitingForNetwork() {
+        assertEquals(RecoveryDecision.NONE,recoveryDecision(VpnPhase.RECONNECTING,false,false))
+        assertEquals(RecoveryDecision.RECONNECT,recoveryDecision(VpnPhase.RECONNECTING,true,false))
+    }
+    @Test fun errorCanRecoverOnNewNetworkWithoutRetryingEveryCallback() {
+        assertEquals(RecoveryDecision.NONE, recoveryDecision(VpnPhase.ERROR, false, false))
+        assertEquals(RecoveryDecision.RECONNECT, recoveryDecision(VpnPhase.ERROR, true, false))
+    }
     @Test fun loggingIsBoundedAndRejectsUrlsAndUuids(){
         val log=com.signet.client.data.ConnectionLog
         try {

@@ -1,0 +1,63 @@
+{
+  "sourceCommit": "5e9078b2ff1733e97a060ddadfbf7c1b229da4b5",
+  "runId": 47083275391,
+  "runNumber": 241,
+  "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391",
+  "jobs": {
+    "build": "success",
+    "runtime": "success"
+  },
+  "android": {
+    "api": 36,
+    "abi": "x86_64",
+    "ui": 9,
+    "nativeTransport": 20,
+    "securityGeoAutomation": 9,
+    "upgradeBefore": 1,
+    "upgradeAfter": 1,
+    "screenFontMatrix": 12,
+    "successfulInvocations": 40,
+    "skipped": 0,
+    "failures": 0
+  },
+  "artifacts": [
+    {
+      "id": 15709475060,
+      "name": "signet-runtime-evidence",
+      "digest": "sha256:028139d843f06e4602a810a137d58a4a17fb5b02990286cd78f3eae431785914",
+      "expired": false,
+      "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15709475060"
+    },
+    {
+      "id": 15709085388,
+      "name": "signet-apks",
+      "digest": "sha256:cd4b1593eac3bb865c9affcc6b4461b252f088329ce126c902a8a3737f995471",
+      "expired": false,
+      "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15709085388"
+    },
+    {
+      "id": 15708635230,
+      "name": "signet-build-reports",
+      "digest": "sha256:344a11f5c3ae6310f2dc5abee9a60570497f0fc1986eb89f450f0a85f5cca2dc",
+      "expired": false,
+      "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15708635230"
+    },
+    {
+      "id": 15707993936,
+      "name": "signet-universal-0.2.29-arm64",
+      "digest": "sha256:2b461427ef3abceec159ba13841af055d6f4424b0822216fd344688864b7b7fa",
+      "expired": false,
+      "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15707993936"
+    },
+    {
+      "id": 15707494825,
+      "name": "signet-external-0.2.29-release-assets",
+      "digest": "sha256:f735decfcd47958d5c854c5f212bd3903fc5c1d298ab8b20adc789441530b7b0",
+      "expired": false,
+      "url": "https://github.com/kirkanw88/signet-android/actions/runs/47083275391/artifacts/15707494825"
+    }
+  ],
+  "signing": "CI run #241 has no persistent signing key configured. Local APKs retain the original certificate.",
+  "localCertificateSha256": "8158ed1e88c0d5e485abed87d63209f295021a482fc6c51d108e44fdce0448b1",
+  "releaseStatus": "CANDIDATE. VPN IPC incomplete; physical and energy checks unavailable."
+}

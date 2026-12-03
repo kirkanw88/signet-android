@@ -47,8 +47,9 @@ android {
             manifestPlaceholders["importScheme"] = "signet"
         }
         create("external") {
-            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 28..2100000000) } ?: 28
-            versionName = "0.2.26"
+            // Reserve room above previous Rust test APK codes (28 + workflow run).
+            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290004
+            versionName = "0.2.29"
             dimension = "edition"
             applicationIdSuffix = ".external"
             buildConfigField("boolean", "SIGNET_ACCOUNT", "false")
@@ -77,7 +78,7 @@ android {
     buildTypes { release {
         isMinifyEnabled = true; isShrinkResources = true
         // Installable development release. Production signing is injected outside the repository.
-        signingConfig = signingConfigs.getByName("debug")
+        signingConfig = buildTypes.getByName("debug").signingConfig
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     } }
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a", "x86_64"); isUniversalApk = true } }

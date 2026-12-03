@@ -173,7 +173,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
                 exit.animateTo(0f,tween(if(state.settings.reduceMotion) 100 else 750,easing=FastOutSlowInEasing))
                 startup=false
             }
-            SpaceBackdrop(Modifier.fillMaxSize().graphicsLayer { alpha=exit.value }.pointerInput(Unit){awaitEachGesture { awaitFirstDown().consume(); do { val event=awaitPointerEvent(); event.changes.forEach{it.consume()} } while(event.changes.any{it.pressed}) }},animated=!state.settings.reduceMotion) {
+            SpaceBackdrop(Modifier.fillMaxSize().testTag("startup-overlay").graphicsLayer { alpha=exit.value }.pointerInput(Unit){awaitEachGesture { awaitFirstDown().consume(); do { val event=awaitPointerEvent(); event.changes.forEach{it.consume()} } while(event.changes.any{it.pressed}) }},animated=!state.settings.reduceMotion) {
                 Image(painterResource(R.drawable.signet_logo),"Signet VPN",
                     Modifier.align(Alignment.Center).fillMaxWidth(.52f).height(120.dp).graphicsLayer {
                         alpha=opacity.value
@@ -234,7 +234,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
     val active=vpn.tunActive||phase in listOf(VpnPhase.CONNECTED,VpnPhase.CONNECTING,VpnPhase.RECONNECTING)
     val server=if(phase==VpnPhase.CONNECTED)state.servers.firstOrNull{it.id==vpn.serverId}else state.server
     val display=remember(state.servers,server?.id){com.signet.core.ServerDisplayModel.all(state.subscriptions.firstOrNull{it.servers.any{node->node.id==server?.id}}?.servers.orEmpty(),hostNames=!BuildConfig.SIGNET_ACCOUNT)[server?.id]}
-    val status=when(phase){VpnPhase.CONNECTED->"Подключено";VpnPhase.CONNECTING->"Подключение";VpnPhase.RECONNECTING->"Переподключение";VpnPhase.ERROR->"Ошибка подключения";VpnPhase.DISCONNECTING->"Отключение";else->"Не подключено"}
+    val status=when(phase){VpnPhase.CONNECTED->if(vpn.proxyOnly)"Прокси подключён"else"Подключено";VpnPhase.CONNECTING->if(vpn.proxyOnly)"Подключение прокси"else"Подключение";VpnPhase.RECONNECTING->"Переподключение";VpnPhase.ERROR->"Ошибка подключения";VpnPhase.DISCONNECTING->"Отключение";else->"Не подключено"}
     @Composable fun controls() {
         val selectedSubscription=state.subscriptions.firstOrNull{sub->sub.servers.any{it.id==server?.id}}
         if(!BuildConfig.SIGNET_ACCOUNT && state.subscriptions.isNotEmpty()) {
@@ -309,7 +309,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
             }
         }
         }
-        val actionLabel=if(phase==VpnPhase.DISCONNECTING)"Отключение…"else if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))"Отменить подключение"else if(phase==VpnPhase.ERROR&&vpn.tunActive)"Снять блокировку трафика"else if(active)"Отключиться"else if(server==null)"Добавить подписку"else if(phase==VpnPhase.ERROR)"Повторить подключение"else"Подключиться"
+        val actionLabel=if(phase==VpnPhase.DISCONNECTING)"Отключение…"else if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))"Отменить подключение"else if(phase==VpnPhase.ERROR&&vpn.tunActive)"Снять блокировку трафика"else if(active)"Отключиться"else if(server==null)"Добавить подписку"else if(phase==VpnPhase.ERROR)"Повторить подключение"else if(state.settings.proxyOnly)"Запустить прокси"else"Подключиться"
         val action:()->Unit={
             // Respect system touch-feedback settings. No VIBRATE permission or timed vibration.
             buttonView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
@@ -321,10 +321,10 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
                 shape=RoundedCornerShape(14.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min=50.dp).padding(horizontal=18.dp,vertical=10.dp),
                     horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                    if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White)
-                    else Icon(Icons.Outlined.PowerSettingsNew,null,tint=Color.White,modifier=Modifier.size(22.dp))
+                    if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=LocalContentColor.current)
+                    else Icon(Icons.Outlined.PowerSettingsNew,null,modifier=Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(actionLabel,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=16.sp,maxLines=2)
+                    Text(actionLabel,fontWeight=FontWeight.SemiBold,fontSize=16.sp,maxLines=2)
                 }
             }
         } else {

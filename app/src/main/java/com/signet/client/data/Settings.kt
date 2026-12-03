@@ -13,8 +13,12 @@ data class Settings(
     val graphics: String = if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"Balanced"else com.signet.core.UniversalDefaults.GRAPHICS, val reduceMotion: Boolean = false,
     val appMode: String = "all", val packages: Set<String> = emptySet(), val cabinet: String = if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)SignetLinks.CABINET else "",
     val hwid: Boolean = true, val probes:ProbeSettings=ProbeSettings(),val automaticUpdates:Boolean=true,
-    val connectionCheckUrl:String=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL,val logging:Boolean=true,val theme:String="dark",val collapsedSubscriptions:Set<String> = emptySet(),val pinnedSubscriptions:Set<String> = emptySet(),val showTrafficRates:Boolean=true,val preferRustCore:Boolean=false,val routingPreset:String="subscription"
+    val connectionCheckUrl:String=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL,val logging:Boolean=true,val theme:String="dark",val collapsedSubscriptions:Set<String> = emptySet(),val pinnedSubscriptions:Set<String> = emptySet(),val showTrafficRates:Boolean=true,val preferRustCore:Boolean=false,val routingPreset:String="subscription",val connectOnBoot:Boolean=false,val geoAutoUpdate:Boolean=false,val proxyOnly:Boolean=false,val proxyPort:Int=10808
 )
+internal fun Settings.effectiveProbes():ProbeSettings =
+    if(com.signet.client.BuildConfig.SIGNET_ACCOUNT) probes
+    else ProbeSettings(mode=com.signet.core.ProbeMode.XRAY, url=connectionCheckUrl, timeoutMs=6000)
+
 class SettingsStore(private val context: Context) {
     suspend fun load(): Settings {
         if(!com.signet.client.BuildConfig.SIGNET_ACCOUNT)context.settingsStore.edit{p->
@@ -24,6 +28,17 @@ class SettingsStore(private val context: Context) {
                 if(p[key]==null||p[key]?.trimEnd('/')=="https://example.com")p[key]=com.signet.core.UniversalDefaults.CONNECTION_URL
                 p[migration]=true
             }
+            val simplified=booleanPreferencesKey("universal_vpn_only_v1")
+            if(p[simplified]!=true){
+                val proxy=booleanPreferencesKey("proxyOnly")
+                if(p[proxy]==true){
+                    p.remove(proxy)
+                    // Consent for a local proxy does not authorize an automatic VPN.
+                    p[booleanPreferencesKey("autoConnect")]=false
+                    p[booleanPreferencesKey("connectOnBoot")]=false
+                }
+                p[simplified]=true
+            }
         }
         val p = context.settingsStore.data.first()
         return Settings(p[booleanPreferencesKey("reconnect")] ?: true, p[booleanPreferencesKey("autoConnect")] ?: false,
@@ -31,7 +46,7 @@ class SettingsStore(private val context: Context) {
             if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[booleanPreferencesKey("reduceMotion")] ?: false else false, p[stringPreferencesKey("appMode")] ?: "all",
             p[stringSetPreferencesKey("packages")] ?: emptySet(), if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)SignetLinks.CABINET else "", true,
             p[stringPreferencesKey("probes")]?.let { runCatching { ProbeSettings.parse(it) }.getOrNull() }?:ProbeSettings(),if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[booleanPreferencesKey("automaticUpdates")]?:true else true,
-            p[stringPreferencesKey("connectionCheckUrl")]?.takeIf{com.signet.core.SubscriptionMetadata.safeLink(it)!=null}?:(if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL),true,p[stringPreferencesKey("theme")]?.takeIf{it in setOf("dark","light","system")}?:"dark",p[stringSetPreferencesKey("collapsedSubscriptions")]?:emptySet(),p[stringSetPreferencesKey("pinnedSubscriptions")]?:emptySet(),p[booleanPreferencesKey("showTrafficRates")]?:true,p[booleanPreferencesKey("preferRustCore")]?:false,p[stringPreferencesKey("routingPreset")]?.takeIf{it in setOf("subscription","custom","needed","except_ru","all")}?: "subscription")
+            p[stringPreferencesKey("connectionCheckUrl")]?.takeIf{com.signet.core.SubscriptionMetadata.safeLink(it)!=null}?:(if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL),true,p[stringPreferencesKey("theme")]?.takeIf{it in setOf("dark","light","system")}?:"dark",p[stringSetPreferencesKey("collapsedSubscriptions")]?:emptySet(),p[stringSetPreferencesKey("pinnedSubscriptions")]?:emptySet(),p[booleanPreferencesKey("showTrafficRates")]?:true,p[booleanPreferencesKey("preferRustCore")]?:false,p[stringPreferencesKey("routingPreset")]?.takeIf{it in setOf("subscription","custom","needed","except_ru","all")}?: "subscription",p[booleanPreferencesKey("connectOnBoot")]?:false,p[booleanPreferencesKey("geoAutoUpdate")]?:false,p[booleanPreferencesKey("proxyOnly")]?:false,p[intPreferencesKey("proxyPort")]?.takeIf{it in 1024..65535}?:10808)
     }
     suspend fun save(s: Settings) = context.settingsStore.edit {
         it[booleanPreferencesKey("reconnect")] = s.reconnect; it[booleanPreferencesKey("autoConnect")] = s.autoConnect
@@ -51,5 +66,10 @@ class SettingsStore(private val context: Context) {
         it[booleanPreferencesKey("showTrafficRates")] = s.showTrafficRates
         it[booleanPreferencesKey("preferRustCore")] = s.preferRustCore
         it[stringPreferencesKey("routingPreset")] = s.routingPreset
+        it[booleanPreferencesKey("connectOnBoot")] = s.connectOnBoot
+        it[booleanPreferencesKey("geoAutoUpdate")] = s.geoAutoUpdate
+        require(s.proxyPort in 1024..65535)
+        it[booleanPreferencesKey("proxyOnly")] = s.proxyOnly
+        it[intPreferencesKey("proxyPort")] = s.proxyPort
     }
 }

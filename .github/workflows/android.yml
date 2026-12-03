@@ -3,6 +3,7 @@ name: Android
 on:
   push:
     branches: [main, feature/android-0.2.0, feature/rust-core]
+    # Stability branch has an open PR; its required checks run on pull_request.
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +15,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      # Resolve and verify dependencies without a previous runner's Gradle cache.
+      # Reuse downloaded modules only; strict verification remains enabled.
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle/ci-user-home
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +23,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-build-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
+          # A build-script/version change must not force a full re-download during Central 429s.
+          # Restored bytes are still checked against CURRENT strict verification metadata.
+          restore-keys: |
+            gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-build-
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -50,23 +63,51 @@ jobs:
                   print(base,"fetch error:",type(error).__name__,str(error)[:180])
           PY
       - run: python3 scripts/fetch-native.py
+      - name: Restore persistent signing identity when configured
+        env:
+          SIGNET_SIGNING_KEYSTORE_B64: ${{ secrets.SIGNET_SIGNING_KEYSTORE_B64 }}
+          SIGNET_SIGNING_STORE_PASSWORD: ${{ secrets.SIGNET_SIGNING_STORE_PASSWORD }}
+          SIGNET_SIGNING_KEY_ALIAS: ${{ secrets.SIGNET_SIGNING_KEY_ALIAS }}
+          SIGNET_SIGNING_KEY_PASSWORD: ${{ secrets.SIGNET_SIGNING_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$SIGNET_SIGNING_KEYSTORE_B64" ]]; then
+            umask 077
+            path="$RUNNER_TEMP/signet-signing.keystore"
+            printf %s "$SIGNET_SIGNING_KEYSTORE_B64" | base64 --decode > "$path"
+            printf 'SIGNET_SIGNING_KEYSTORE=%s\n' "$path" >> "$GITHUB_ENV"
+            printf 'SIGNET_SIGNING_STORE_PASSWORD=%s\n' "$SIGNET_SIGNING_STORE_PASSWORD" >> "$GITHUB_ENV"
+            printf 'SIGNET_SIGNING_KEY_ALIAS=%s\n' "$SIGNET_SIGNING_KEY_ALIAS" >> "$GITHUB_ENV"
+            printf 'SIGNET_SIGNING_KEY_PASSWORD=%s\n' "$SIGNET_SIGNING_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo '::warning::No persistent signing key configured. CI APKs are test candidates; update compatibility with prior installations is unverified.'
+          fi
       - name: Verify dependencies, test, lint and build APKs
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           # Unit/lint/debug checks have a smaller memory footprint.
-          ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=2 \
+          bash scripts/ci-gradle.sh --max-workers=2 \
             :core:test :app:testSignetDebugUnitTest :app:testExternalDebugUnitTest \
             :app:lintSignetDebug :app:lintExternalDebug :app:assembleDebug
           # Packaging multiple ABI-split release variants together exhausted the default 2 GiB heap.
           # Keep strict dependency verification and full release coverage; isolate packaging per flavor.
           for flavor in External Signet; do
-            ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=1 \
+            bash scripts/ci-gradle.sh --max-workers=1 \
               '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' ":app:assemble${flavor}Release"
           done
       - name: Verify installable APK signatures, ABIs and 16 KB alignment
         run: python3 scripts/verify-apks.py
+      - name: Save verified Gradle dependency cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,38 +125,30 @@ jobs:
             app/build/outputs/apk/**/debug/*.apk
             app/build/outputs/apk/**/release/*.apk
       - name: Prepare single-device Android arm64 build and SHA-256
+        id: release-assets
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/universal-arm64
-          apk="app/build/outputs/apk/external/release/app-external-arm64-v8a-release.apk"
-          test -s "$apk"
-          cp "$apk" dist/universal-arm64/Signet-Universal-0.2.24-arm64-v8a.apk
-          (cd dist/universal-arm64 && sha256sum Signet-Universal-0.2.24-arm64-v8a.apk > SHA256SUMS.txt)
+          python3 scripts/prepare-release-assets.py
       - uses: actions/upload-artifact@v4
         with:
-          name: signet-universal-0.2.24-arm64
+          name: signet-universal-${{ steps.release-assets.outputs.version }}-arm64
           if-no-files-found: error
           compression-level: 0
           path: dist/universal-arm64/
-      - name: Prepare updater-compatible release assets (not published)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist/release-assets
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "app/build/outputs/apk/external/release/app-external-$abi-release.apk" "dist/release-assets/signet-external-0.2.24-$abi.apk"
-          done
-          (cd dist/release-assets && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: signet-external-0.2.24-release-assets
+          name: signet-external-${{ steps.release-assets.outputs.version }}-release-assets
           path: dist/release-assets/
           if-no-files-found: error
           compression-level: 0
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/signet-signing.keystore"
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle/runtime-user-home
       ANDROID_AVD_HOME: ${{ github.workspace }}/.gradle/avd
@@ -126,6 +159,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-runtime-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
+          restore-keys: |
+            gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-runtime-
       - name: Prepare authorized loopback transport fixtures
         shell: bash
         run: |
@@ -169,7 +212,29 @@ jobs:
           wait "$signet_emulator_pid"
       - run: python3 scripts/fetch-native.py
       - name: Compile instrumented APKs with strict verification
-        run: chmod +x gradlew && ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=2 :app:assembleExternalDebug :app:assembleExternalRelease :app:assembleExternalDebugAndroidTest
+        run: chmod +x gradlew && bash scripts/ci-gradle.sh --max-workers=2 :app:assembleExternalDebug :app:assembleExternalRelease :app:assembleExternalDebugAndroidTest
+      - name: Build pinned previous APK for a real upgrade test
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=".gradle/upgrade-baseline-source"
+          test ! -e "$baseline"
+          git fetch --depth=1 origin 5ad617474228778ede33d823b3422ccdf9656993
+          git worktree add --detach "$baseline" 5ad617474228778ede33d823b3422ccdf9656993
+          mkdir -p "$baseline/app/libs" "$baseline/app/src/main/assets"
+          cp app/libs/libXray.aar "$baseline/app/libs/"
+          cp app/src/main/assets/{geoip.dat,geosite.dat} "$baseline/app/src/main/assets/"
+          (cd "$baseline" && chmod +x gradlew && bash scripts/ci-gradle.sh --max-workers=1 :app:assembleExternalDebug)
+          cp "$baseline/app/build/outputs/apk/external/debug/app-external-x86_64-debug.apk" .gradle/upgrade-baseline.apk
+          git worktree remove --force "$baseline"
+      - name: Save verified Gradle dependency cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run Android UI and native TUN tests
         shell: bash
         run: |
@@ -196,13 +261,20 @@ jobs:
           adb shell input keyevent HOME
           sleep 5
           adb logcat -d > tests/evidence/runtime/boot-logcat.txt
-          adb install app/build/outputs/apk/external/debug/app-external-x86_64-debug.apk
+          adb install .gradle/upgrade-baseline.apk
           adb install app/build/outputs/apk/androidTest/external/debug/app-external-debug-androidTest.apk
+          adb shell am instrument -w -r -e upgradeStage before -e class com.signet.client.UpgradeCompatibilityTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/upgrade-before.txt
+          grep -Eq '^OK \(1 test\)' tests/evidence/runtime/upgrade-before.txt
+          ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/upgrade-before.txt
+          adb install -r app/build/outputs/apk/external/debug/app-external-x86_64-debug.apk
+          adb shell am instrument -w -r -e upgradeStage after -e class com.signet.client.UpgradeCompatibilityTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/upgrade-after.txt
+          grep -Eq '^OK \(1 test\)' tests/evidence/runtime/upgrade-after.txt
+          ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/upgrade-after.txt
           adb shell appops set com.signet.client.external ACTIVATE_VPN allow
           adb shell pm grant com.signet.client.external android.permission.POST_NOTIFICATIONS
-          for port in 10888 10889 10890 10891 10894 18480 19095; do adb reverse tcp:$port tcp:$port; done
+          for port in 10888 10889 10890 10891 10894 10895 10896 10898 18480 19095; do adb reverse tcp:$port tcp:$port; done
           adb shell am instrument -w -r -e localVpn true -e class com.signet.client.GlobeVisualTest,com.signet.client.QrImageTest,com.signet.client.UniversalUiSmokeTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/ui-instrumentation.txt
-          grep -Eq '^OK \(8 tests\)' tests/evidence/runtime/ui-instrumentation.txt
+          grep -Eq '^OK \(9 tests\)' tests/evidence/runtime/ui-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/ui-instrumentation.txt
           adb pull /sdcard/Android/data/com.signet.client.external/files/country-frames tests/evidence/runtime/countries
           # Optional: UniversalUiSmokeTest currently has no UI screenshot fixture.
@@ -219,8 +291,12 @@ jobs:
           adb shell pm grant com.signet.client.external android.permission.POST_NOTIFICATIONS
           adb shell am instrument -w -r -e localVpn true -e class com.signet.client.ClientIntegrationTest,com.signet.client.TemplateTransportTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/native-instrumentation.txt
           cat tests/evidence/runtime/ui-instrumentation.txt tests/evidence/runtime/native-instrumentation.txt > tests/evidence/runtime/instrumentation.txt
-          grep -Eq '^OK \(11 tests\)' tests/evidence/runtime/native-instrumentation.txt
+          grep -Eq '^OK \(23 tests\)' tests/evidence/runtime/native-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/native-instrumentation.txt
+          adb shell am instrument -w -r -e class com.signet.client.StabilityIntegrationTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/stability-instrumentation.txt
+          grep -Eq '^OK \(6 tests\)' tests/evidence/runtime/stability-instrumentation.txt
+          ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/stability-instrumentation.txt
+          cat tests/evidence/runtime/stability-instrumentation.txt >> tests/evidence/runtime/instrumentation.txt
           adb pull /sdcard/Android/data/com.signet.client.external/files/vpn-memory tests/evidence/runtime/vpn-memory
           python3 scripts/check-emulator-ui.py final
           adb shell dumpsys activity lastanr > tests/evidence/runtime/lastanr.txt

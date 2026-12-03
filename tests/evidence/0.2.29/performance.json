@@ -1,0 +1,151 @@
+{
+  "baselineRun": "47052144070",
+  "candidateRun": "47083275391",
+  "baselineArchiveSha256": "5af466d78bc2a5e9ffaaaedee2dc861b768feb3f702a34778041bd24f3685e8b",
+  "candidateArchiveSha256": "028139d843f06e4602a810a137d58a4a17fb5b02990286cd78f3eae431785914",
+  "scope": "API 36 x86_64 CI emulator. Independent runs, one snapshot per case; not a controlled energy/leak/soak benchmark.",
+  "energy": "NOT MEASURED: no physical device or power monitor",
+  "rows": [
+    {
+      "case": "debug-active/hysteria2",
+      "before": null,
+      "after": {
+        "pssKiB": 219697,
+        "rssKiB": 339956
+      }
+    },
+    {
+      "case": "debug-active/masque-h2",
+      "before": {
+        "pssKiB": 214054,
+        "rssKiB": 334588
+      },
+      "after": {
+        "pssKiB": 216633,
+        "rssKiB": 336852
+      }
+    },
+    {
+      "case": "debug-active/masque-h3",
+      "before": {
+        "pssKiB": 218587,
+        "rssKiB": 339156
+      },
+      "after": {
+        "pssKiB": 216200,
+        "rssKiB": 336476
+      }
+    },
+    {
+      "case": "debug-active/raw-tls",
+      "before": null,
+      "after": {
+        "pssKiB": 218601,
+        "rssKiB": 338420
+      }
+    },
+    {
+      "case": "debug-active/reality-empty-sid",
+      "before": null,
+      "after": {
+        "pssKiB": 223297,
+        "rssKiB": 343672
+      }
+    },
+    {
+      "case": "debug-active/remnawave-auto",
+      "before": {
+        "pssKiB": 214076,
+        "rssKiB": 334668
+      },
+      "after": {
+        "pssKiB": 216806,
+        "rssKiB": 337004
+      }
+    },
+    {
+      "case": "debug-active/remnawave-default",
+      "before": {
+        "pssKiB": 216995,
+        "rssKiB": 337248
+      },
+      "after": {
+        "pssKiB": 215928,
+        "rssKiB": 336200
+      }
+    },
+    {
+      "case": "debug-active/remnawave-fallback",
+      "before": null,
+      "after": {
+        "pssKiB": 214932,
+        "rssKiB": 335200
+      }
+    },
+    {
+      "case": "debug-active/remnawave-split",
+      "before": {
+        "pssKiB": 218038,
+        "rssKiB": 338676
+      },
+      "after": {
+        "pssKiB": 225717,
+        "rssKiB": 346108
+      }
+    },
+    {
+      "case": "debug-active/tls-vision",
+      "before": null,
+      "after": {
+        "pssKiB": 222144,
+        "rssKiB": 342428
+      }
+    },
+    {
+      "case": "debug-active/xdrive",
+      "before": {
+        "pssKiB": 217486,
+        "rssKiB": 338124
+      },
+      "after": {
+        "pssKiB": 220904,
+        "rssKiB": 341268
+      }
+    },
+    {
+      "case": "debug-active/xhttp-auto",
+      "before": null,
+      "after": {
+        "pssKiB": 224929,
+        "rssKiB": 345312
+      }
+    },
+    {
+      "case": "debug-active/xhttp-stream-one",
+      "before": null,
+      "after": {
+        "pssKiB": 215392,
+        "rssKiB": 335660
+      }
+    },
+    {
+      "case": "debug-active/xhttp-stream-up",
+      "before": null,
+      "after": {
+        "pssKiB": 222989,
+        "rssKiB": 343360
+      }
+    },
+    {
+      "case": "release-home",
+      "before": {
+        "pssKiB": 44206,
+        "rssKiB": 180516
+      },
+      "after": {
+        "pssKiB": 44181,
+        "rssKiB": 179952
+      }
+    }
+  ]
+}

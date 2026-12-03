@@ -110,6 +110,20 @@ object Profiles {
         policy.put("system", system); config.put("policy", policy)
         return config
     }
+    /** Local mixed proxy, preserving the original inbound tag for routing and AUTO. */
+    fun proxyRuntime(server:Server,port:Int,metricsPort:Int,assets:String,dns:String,user:String,password:String):JSONObject {
+        require(port in 1024..65535 && metricsPort in 1024..65535 && port!=metricsPort)
+        require(user.isNotBlank() && password.isNotBlank())
+        // Do not inject virtual-device DNS rules into a session without a TUN.
+        val config=runtime(server,0,metricsPort,assets,dns)
+        config.getJSONObject("env").remove("xray.tun.fd")
+        val inbound=config.getJSONArray("inbounds").getJSONObject(0)
+        inbound.put("protocol","mixed").put("listen","127.0.0.1").put("port",port)
+            .put("settings",JSONObject().put("auth","password").put("accounts",JSONArray().put(JSONObject().put("user",user).put("pass",password))).put("udp",true))
+        config.remove("api")
+        return config
+    }
+
     fun probeRuntime(server:Server,port:Int,assets:String,secret:String,strict:Boolean=false):JSONObject {
         val config=JSONObject(server.config)
         val tag=TemplateCompatibility.inboundTag(config)
@@ -118,10 +132,16 @@ object Profiles {
         if(sniffing!=null)config.getJSONArray("inbounds").getJSONObject(0).put("sniffing",JSONObject(sniffing.toString()))
         val env=config.optJSONObject("env")?:JSONObject();env.remove("xray.tun.fd");env.put("xray.location.asset",assets);config.put("env",env)
         config.remove("metrics");config.remove("api");config.put("log",JSONObject().put("loglevel","none"))
-        if(strict&&!server.isAuto){
-            val out=config.getJSONArray("outbounds")
-            val target=(0 until out.length()).map{out.getJSONObject(it)}.firstOrNull{it.optString("tag")==server.outboundTag&&it.optString("protocol") !in listOf("freedom","blackhole","dns","loopback")}
-                ?:error("No proxy outbound for probe")
+        val out=config.getJSONArray("outbounds")
+        val carriers=(0 until out.length()).map(out::getJSONObject).filter {
+            it.optString("protocol") !in setOf("freedom","blackhole","dns","loopback")
+        }
+        val hasBalancer=(config.optJSONObject("routing")?.optJSONArray("balancers")?.length() ?: 0)>0
+        require(!strict||carriers.isNotEmpty()) { "No proxy outbound for probe" }
+        if(strict&&!server.isAuto&&!hasBalancer&&carriers.size==1){
+            // A single carrier is the selected node. Composite templates must
+            // retain the provider's rules and may not start at the first outbound.
+            val target=carriers.single()
             var targetTag=target.optString("tag")
             if(targetTag.isBlank()){
                 targetTag="signet-probe-target"

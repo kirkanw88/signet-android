@@ -2,7 +2,8 @@ package com.signet.core
 
 /** Only a bounded machine code leaves this classifier; never log native error text. */
 object ProbeErrors {
-    val codes=setOf("DNS","TIMEOUT","TLS","CONNECT","IO","CORE_BUSY","CORE_ERROR","CONFIG_ERROR","DNS_SETUP_ERROR","ASSET_ERROR","NO_NETWORK","PROBE_ERROR","SERVICE_ERROR","HTTP_ERROR")
+    val codes=setOf("DNS","TIMEOUT","TLS","CONNECT","IO","CORE_BUSY","CORE_ERROR","CONFIG_ERROR","DNS_SETUP_ERROR","ASSET_ERROR","NO_NETWORK","PROBE_ERROR","SERVICE_ERROR","HTTP_ERROR",
+        "CORE_ALREADY_RUNNING","CORE_STOP_FAILED","INVALID_CONFIG","TUN_FD_ERROR","ADDRESS_IN_USE","METRICS_PORT_CONFLICT","GEO_ASSET_ERROR","TLS_CERTIFICATE_ERROR","TLS_HANDSHAKE_ERROR","PROXY_AUTH_ERROR","UNEXPECTED_EOF","CONNECTION_RESET")
     fun native(message:String):String {
         val text=message.take(4096).lowercase(java.util.Locale.ROOT)
         return when {
