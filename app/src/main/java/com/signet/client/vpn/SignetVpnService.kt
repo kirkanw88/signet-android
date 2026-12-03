@@ -33,6 +33,7 @@ enum class VpnPhase { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING, DISCONN
 internal enum class RecoveryDecision { NONE, CHECK, RECONNECT }
 internal fun recoveryDecision(phase: VpnPhase, networkChanged: Boolean, unlocked: Boolean): RecoveryDecision = when {
     phase == VpnPhase.CONNECTED && networkChanged -> RecoveryDecision.RECONNECT
+    phase == VpnPhase.RECONNECTING && networkChanged -> RecoveryDecision.RECONNECT
     phase == VpnPhase.CONNECTED && unlocked -> RecoveryDecision.CHECK
     phase == VpnPhase.ERROR && (networkChanged || unlocked) -> RecoveryDecision.RECONNECT
     else -> RecoveryDecision.NONE
@@ -101,7 +102,17 @@ class SignetVpnService : VpnService() {
             val unlock = unlockPending.getAndSet(false)
             val recover = mutex.withLock {
                 if (!requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
-                val physical = physicalNetwork() ?: return@withLock false
+                val physical = physicalNetwork()
+                if(physical==null) {
+                    // Keep the existing TUN as a leak guard, but do not claim connectivity
+                    // or spend the retry budget while airplane mode has removed every link.
+                    networkJob?.cancel();networkJob=null
+                    stopCore(closeTun=false)
+                    attemptedNetwork=null;attemptedLink=null
+                    VpnState.status.update { it.copy(phase=VpnPhase.RECONNECTING,error=null,tunActive=tun!=null,uploadRate=0,downloadRate=0) }
+                    notification("Ожидание сети…")
+                    return@withLock false
+                }
                 val phase = VpnState.status.value.phase
                 val changed = physical != attemptedNetwork || NetworkIdentity.link(connectivity,physical) != attemptedLink
                 when (recoveryDecision(phase, changed, unlock)) {
@@ -163,7 +174,8 @@ class SignetVpnService : VpnService() {
         sessionOwner?.takeIf { it!==this }?.stopCore()
         sessionOwner=this
         val current = VpnState.status.value
-        VpnState.status.value = VpnStatus(if (current.phase == VpnPhase.CONNECTED) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,proxyOnly=explicitProxyRequest)
+        val recovering=current.tunActive||current.phase in setOf(VpnPhase.CONNECTED,VpnPhase.RECONNECTING)
+        VpnState.status.value = VpnStatus(if(recovering) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
         stopCore(closeTun=false)
         val saved = repository.state.value.server

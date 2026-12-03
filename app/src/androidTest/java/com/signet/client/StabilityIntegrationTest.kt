@@ -79,7 +79,7 @@ class StabilityIntegrationTest {
     }
     @Test fun nativeParserRejectsGarbageDespiteMatchingChecksum()=runBlocking {
         val stage=stage(context)
-        try {assertFalse("Native parser accepted garbage",validateGeo(context,stage))}finally{stage.deleteRecursively()}
+        try {assertEquals("Native parser must reject garbage, not merely fail IPC",GeoValidationResult.INVALID,validateGeoResult(context,stage))}finally{stage.deleteRecursively()}
     }
     @Test fun apkPreflightRejectsInstalledVersionAndTestPackage() {
         fun rejected(path:String,reason:String) {

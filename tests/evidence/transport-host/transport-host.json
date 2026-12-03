@@ -83,6 +83,14 @@
       "result": "PASS"
     },
     {
+      "case": "hysteria2",
+      "tcp": "PASS",
+      "httpsVerified": "PASS",
+      "udpDns": "PASS",
+      "tlsNameReject": "PASS",
+      "result": "PASS"
+    },
+    {
       "case": "masque-h2",
       "tcp": "PASS",
       "httpsVerified": "PASS",

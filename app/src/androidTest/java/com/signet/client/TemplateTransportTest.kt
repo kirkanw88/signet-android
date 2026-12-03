@@ -78,6 +78,21 @@ class TemplateTransportTest {
                     assertTrue("Traffic after screen-off/unlock",http("allowed.signet.test").contains("signet-local-lab"))
                     assertEquals("Auto policy changed during recovery",original,repository.state.value.server!!.config)
                 } finally {shell("input keyevent 224");shell("wm dismiss-keyguard")}
+                val connectedAt=VpnState.status.value.since
+                try {
+                    shell("svc wifi disable");shell("svc data disable")
+                    val waiting=withTimeout(20_000){VpnState.status.first{it.phase==VpnPhase.RECONNECTING}}
+                    assertTrue("Network loss dropped the leak-guard TUN",waiting.tunActive)
+                    val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
+                    assertTrue("Android no longer owns the VPN network",manager.allNetworks.any {
+                        manager.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
+                    })
+                } finally {shell("svc data enable");shell("svc wifi enable")}
+                val restored=withTimeout(70_000){VpnState.status.first{
+                    (it.phase==VpnPhase.CONNECTED&&it.since>connectedAt)||it.phase==VpnPhase.ERROR
+                }}
+                assertEquals("Network restoration failed",VpnPhase.CONNECTED,restored.phase)
+                assertTrue("Traffic after network restoration",http("allowed.signet.test").contains("signet-local-lab"))
             }
             // HTTPS through an address reachable only via the fixture's VPN routing.
             val certificates=fixtures.getJSONArray("ca");val pem=(0 until certificates.length()).joinToString("\n"){certificates.getString(it)}

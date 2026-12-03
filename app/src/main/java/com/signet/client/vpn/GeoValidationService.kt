@@ -31,7 +31,7 @@ class GeoValidationService:Service() {
                 NativeCore.call("testXray",JSONObject().put("xrayJson",config.toString()))
                 true
             }.getOrDefault(false)
-            runCatching { reply.send(Message.obtain(null,1).apply { arg1=if(valid)1 else 0 }) }
+            runCatching { reply.send(Message.obtain(null,1).apply { arg1=if(valid)1 else 0;arg2=1 }) }
         }
         true
     })
@@ -39,13 +39,18 @@ class GeoValidationService:Service() {
     override fun onDestroy() { scope.cancel();super.onDestroy();Process.killProcess(Process.myPid()) }
 }
 
-internal suspend fun validateGeo(context:Context,stage:File,requirements:com.signet.core.GeoRequirements=com.signet.core.GeoRequirements.collect(emptySequence())):Boolean=withTimeout(30_000) {
+internal enum class GeoValidationResult { VALID, INVALID, UNAVAILABLE }
+internal suspend fun validateGeo(context:Context,stage:File,requirements:com.signet.core.GeoRequirements=com.signet.core.GeoRequirements.collect(emptySequence())):Boolean =
+    validateGeoResult(context,stage,requirements)==GeoValidationResult.VALID
+
+internal suspend fun validateGeoResult(context:Context,stage:File,requirements:com.signet.core.GeoRequirements=com.signet.core.GeoRequirements.collect(emptySequence())):GeoValidationResult=withTimeout(30_000) {
     var bound=false
     var connection:ServiceConnection?=null
     try {
-        suspendCancellableCoroutine { continuation ->
+        suspendCancellableCoroutine<GeoValidationResult> { continuation ->
             val reply=Messenger(Handler(Looper.getMainLooper()) { message ->
-                if(continuation.isActive)continuation.resume(message.arg1==1)
+                if(message.sendingUid==Process.myUid()&&continuation.isActive)continuation.resume(
+                    if(message.arg2!=1)GeoValidationResult.UNAVAILABLE else if(message.arg1==1)GeoValidationResult.VALID else GeoValidationResult.INVALID)
                 true
             })
             connection=object:ServiceConnection {
@@ -56,14 +61,14 @@ internal suspend fun validateGeo(context:Context,stage:File,requirements:com.sig
                             putStringArrayList("domains",ArrayList(requirements.domains))
                             putStringArrayList("ips",ArrayList(requirements.ips))
                         }
-                    }) }.onFailure { if(continuation.isActive)continuation.resume(false) }
+                    }) }.onFailure { if(continuation.isActive)continuation.resume(GeoValidationResult.UNAVAILABLE) }
                 }
-                override fun onServiceDisconnected(name:ComponentName?) { if(continuation.isActive)continuation.resume(false) }
+                override fun onServiceDisconnected(name:ComponentName?) { if(continuation.isActive)continuation.resume(GeoValidationResult.UNAVAILABLE) }
                 override fun onBindingDied(name:ComponentName?)=onServiceDisconnected(name)
                 override fun onNullBinding(name:ComponentName?)=onServiceDisconnected(name)
             }
             bound=context.bindService(Intent(context,GeoValidationService::class.java),connection!!,Context.BIND_AUTO_CREATE)
-            if(!bound)continuation.resume(false)
+            if(!bound)continuation.resume(GeoValidationResult.UNAVAILABLE)
         }
     } finally { if(bound)connection?.let { runCatching { context.unbindService(it) } } }
 }

@@ -25,8 +25,12 @@ class ConnectionHealthTest {
         assertEquals(RecoveryDecision.RECONNECT, recoveryDecision(VpnPhase.ERROR, false, true))
     }
     @Test fun recoveryDoesNotInterruptStartupOrExplicitStop() {
-        for (phase in listOf(VpnPhase.CONNECTING, VpnPhase.RECONNECTING, VpnPhase.DISCONNECTING, VpnPhase.DISCONNECTED))
+        for (phase in listOf(VpnPhase.CONNECTING, VpnPhase.DISCONNECTING, VpnPhase.DISCONNECTED))
             assertEquals(RecoveryDecision.NONE, recoveryDecision(phase, true, true))
+    }
+    @Test fun restoredLinkResumesSessionWaitingForNetwork() {
+        assertEquals(RecoveryDecision.NONE,recoveryDecision(VpnPhase.RECONNECTING,false,false))
+        assertEquals(RecoveryDecision.RECONNECT,recoveryDecision(VpnPhase.RECONNECTING,true,false))
     }
     @Test fun errorCanRecoverOnNewNetworkWithoutRetryingEveryCallback() {
         assertEquals(RecoveryDecision.NONE, recoveryDecision(VpnPhase.ERROR, false, false))
