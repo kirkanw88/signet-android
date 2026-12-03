@@ -19,7 +19,7 @@ class BootReceiver : BroadcastReceiver() {
                 withTimeout(8000) {
                     val repository = get<Repository>(Repository::class.java)
                     val state = repository.awaitReady()
-                    if (state.settings.connectOnBoot && state.server?.enabled == true &&
+                    if (state.settings.connectOnBoot && !state.settings.proxyOnly && state.server?.enabled == true &&
                         VpnService.prepare(app) == null && VpnState.status.value.phase == VpnPhase.DISCONNECTED) {
                         app.startForegroundService(Intent(app, SignetVpnService::class.java))
                     }
