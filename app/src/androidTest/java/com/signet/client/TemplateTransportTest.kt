@@ -31,6 +31,7 @@ class TemplateTransportTest {
     @Test fun remnawaveAutoBalancer()=verify("remnawave-auto")
     @Test fun remnawaveSplitRules()=verify("remnawave-split")
     @Test fun remnawaveDefaultRenderedTemplate()=verify("remnawave-default")
+    @Test fun remnawaveUsesVkReserveWhenPrimaryCannotAuthenticate()=verify("remnawave-fallback")
     @Test fun rawTls()=verify("raw-tls")
     @Test fun tlsVision()=verify("tls-vision")
     @Test fun realityWithEmptyShortId()=verify("reality-empty-sid")
@@ -110,7 +111,7 @@ class TemplateTransportTest {
                 val response=DatagramPacket(ByteArray(4096),4096);socket.receive(response)
                 assertEquals(0x12,response.data[0].toInt());assertEquals(0x34,response.data[1].toInt())
             }
-            if(name in setOf("remnawave-auto","remnawave-split"))assertFalse("Sniffed domain must be blocked",runCatching{http("blocked.signet.test").contains("signet-local-lab")}.getOrDefault(false))
+            if(name in setOf("remnawave-auto","remnawave-split","remnawave-fallback"))assertFalse("Sniffed domain must be blocked",runCatching{http("blocked.signet.test").contains("signet-local-lab")}.getOrDefault(false))
             if(name=="remnawave-split") {
                 for(domain in listOf("google.com","www.gstatic.com"))assertFalse("geosite:google must block $domain",runCatching{http(domain).contains("signet-local-lab")}.getOrDefault(false))
                 assertTrue("GeoIP private must use the physical direct outbound",http("direct.signet.test","10.0.2.2").contains("signet-local-lab"))

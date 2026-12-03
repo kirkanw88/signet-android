@@ -162,6 +162,14 @@ def generate(root,binary):
     auto['outbounds']=[{**profiles['vless'],'tag':'proxy-a'},{**profiles['vless'],'tag':'proxy-b'},{'tag':'block','protocol':'blackhole'}]
     auto['routing']={'domainStrategy':'AsIs','balancers':[{'tag':'auto','selector':['proxy-'],'strategy':{'type':'random'}}],'rules':[{'type':'field','domain':['full:blocked.signet.test'],'outboundTag':'block'},{'type':'field','network':'tcp,udp','balancerTag':'auto'}]}
     configs['remnawave-auto']=auto
+    fallback=json.loads(json.dumps(auto))
+    primary=json.loads(json.dumps(profiles['vless']));primary['tag']='proxy-failed'
+    primary['settings']['vnext'][0]['users'][0]['id']='00000000-0000-4000-8000-000000000002'
+    reserve=json.loads(json.dumps(profiles['vless']));reserve['tag']='vk-reserve'
+    fallback['outbounds']=[primary,reserve,{'tag':'block','protocol':'blackhole'}]
+    fallback['observatory']={'subjectSelector':['proxy-failed'],'probeURL':'https://www.gstatic.com/generate_204','probeInterval':'10s','enableConcurrency':True}
+    fallback['routing']['balancers']=[{'tag':'auto','selector':['proxy-failed'],'fallbackTag':'vk-reserve','strategy':{'type':'leastPing'}}]
+    configs['remnawave-fallback']=fallback
     split=json.loads(json.dumps(configs['vless']));split['remarks']='Remnawave split template'
     split['dns']={'hosts':{'direct.signet.test':'127.0.0.1'},'servers':['1.1.1.1']}
     split['outbounds'] += [{'tag':'direct','protocol':'freedom','settings':{'domainStrategy':'UseIP'}},{'tag':'block','protocol':'blackhole'}]
@@ -175,7 +183,7 @@ def generate(root,binary):
     default=json.loads((ROOT/'core/src/test/resources/remnawave-default-rendered.json').read_text())
     default['outbounds'][0]=json.loads(json.dumps(profiles['vless']))
     configs['remnawave-default']=default
-    for config in (auto,split):
+    for config in (auto,split,fallback):
         config['inbounds']=[{'tag':'socks-in','protocol':'socks','port':0,'sniffing':{'enabled':True,'destOverride':['http','tls'],'routeOnly':True}}]
     (LAB/'server.json').write_text(json.dumps(server));(LAB/'profiles.json').write_text(json.dumps({'ca':root,'profiles':configs}))
     return configs
@@ -251,7 +259,7 @@ def host_tests(binary,configs):
             curl(port,'http://198.18.0.1:18480/');row['tcp']='PASS'
             curl(port,'https://198.18.0.2:18443/',ca=True);row['httpsVerified']='PASS'
             udp_dns(port);row['udpDns']='PASS'
-            if name in ('remnawave-auto','remnawave-split'):
+            if name in ('remnawave-auto','remnawave-split','remnawave-fallback'):
                 curl(port,'http://allowed.signet.test:18480/');row['domainDns']='PASS'
                 curl(port,'http://blocked.signet.test:18480/',expect=False,timeout=4);row['routingBlock']='PASS'
             if name=='remnawave-split':

@@ -13,10 +13,10 @@ Universal: code 290000, package `com.signet.client.external`; Signet: 0.2.6/code
 | Исходная точка | HEAD совпал с 5ad617474228778ede33d823b3422ccdf9656993; более поздние изменения не затёрты |
 | Исходный CI | [#227](https://github.com/kirkanw88/signet-android/actions/runs/47052144070): Build + Runtime PASS |
 | CI первых исправлений | [#228](https://github.com/kirkanw88/signet-android/actions/runs/47057132000): Build + Runtime PASS; это промежуточный код 0dc5d3c, не доказательство новых функций |
-| Итоговые локальные JVM | Core 110, Signet 24, Universal 38: 172 tests, failures/errors/skipped 0 |
+| Итоговые локальные JVM | Core 112, Signet 28, Universal 42: 182 tests, failures/errors/skipped 0 |
 | Итоговые Lint / Debug | Debug обеих редакций, AndroidTest APK и оба Lint PASS; 147 задач выполнены заново в отдельном Gradle home |
-| Итоговые Release | Universal PASS; Signet и полная проверка подписей/ABI выполняются последовательно |
-| Локальный транспортный стенд | 16/16 PASS: VLESS, RAW/TLS, TLS/Vision, Reality/Vision, пустой shortId, XHTTP packet-up/auto/stream-up/stream-one, Hysteria2, XDrive, MASQUE H2/H3, три Remnawave-шаблона. Настоящие TCP/HTTPS/UDP DNS, отклонение неверного TLS-имени; [JSON](../tests/evidence/transport-host/transport-host.json) |
+| Итоговые Release | Universal и Signet PASS; 8/8 APK прошли проверку package/version, подписи v2, ZIP/ELF 16 KiB, native ABI. Сертификат сохранён: 8158ed1e88c0d5e485abed87d63209f295021a482fc6c51d108e44fdce0448b1 |
+| Локальный транспортный стенд | 17/17 PASS: VLESS, RAW/TLS, TLS/Vision, Reality/Vision, пустой shortId, XHTTP packet-up/auto/stream-up/stream-one, Hysteria2, XDrive, MASQUE H2/H3, четыре Remnawave-шаблона, включая реальный vk-reserve при неверном UUID основного профиля. Настоящие TCP/HTTPS/UDP DNS, отклонение неверного TLS-имени; [JSON](../tests/evidence/transport-host/transport-host.json) |
 | Текущий Runtime | Ожидается текущий CI; старые зелёные прогоны не засчитываются новым Android-тестам |
 | Пустой Gradle cache | PASS в отдельном `.gradle/clean-029-final-home`: strict, `--rerun-tasks`, 147/147 executed, 10m36s. Home создан пустым, исходный рабочий cache не копировался; после исправления рассинхронизации классов проверка повторена последовательно с уже загруженными в этом home проверенными зависимостями |
 | Локальный Android | AVD API 36 не загрузился; локальных runtime PASS не заявляется |
@@ -25,7 +25,7 @@ Universal: code 290000, package `com.signet.client.external`; Signet: 0.2.6/code
 | Изоляция VPN / восстановление VPN IPC | NOT IMPLEMENTED; Geo/Ping IPC не заменяют VPN IPC |
 | Релиз / main / инфраструктура | Публикация, merge и изменения production не выполнялись |
 
-В CI добавлены обязательные проверки: 8 UI, 19 native/transport, 8 security/Geo
+В CI добавлены обязательные проверки: 8 UI, 20 native/transport, 8 security/Geo
 и двухфазный тест реальной установки 0.2.26 → 0.2.29 с сохранением HWID,
 подписки, выбранного сервера, избранного, настроек и истории. Успех будет
 зафиксирован только по завершённому выводу соответствующих тестов.
