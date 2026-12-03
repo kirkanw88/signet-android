@@ -31,6 +31,10 @@ jobs:
             ${{ env.GRADLE_USER_HOME }}/caches/modules-2
             ${{ env.GRADLE_USER_HOME }}/wrapper/dists
           key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-build-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
+          # A build-script/version change must not force a full re-download during Central 429s.
+          # Restored bytes are still checked against CURRENT strict verification metadata.
+          restore-keys: |
+            gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-build-
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -163,6 +167,8 @@ jobs:
             ${{ env.GRADLE_USER_HOME }}/caches/modules-2
             ${{ env.GRADLE_USER_HOME }}/wrapper/dists
           key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-runtime-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
+          restore-keys: |
+            gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-runtime-
       - name: Prepare authorized loopback transport fixtures
         shell: bash
         run: |
