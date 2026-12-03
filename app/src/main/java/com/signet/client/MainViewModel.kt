@@ -97,6 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() { selectionJob?.cancel(); getApplication<Application>().startService(Intent(getApplication(), SignetVpnService::class.java).setAction("STOP")) }
     private var automaticProbe=false
     fun cancelAutoProbes(){if(automaticProbe)probeJob?.cancel()}
+    fun cancelUiProbes(){probeJob?.cancel()}
     fun measure(onlySelected: Boolean = false,automatic:Boolean=false,subscriptionId:String?=null,serverId:String?=null) {
         val previous=probeJob
         if (_probing.value) {
@@ -111,14 +112,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _probing.value = true
             automaticProbe=automatic
             try {
-                val options=state.value.settings.probes.validated()
-                val targets=if(serverId!=null)state.value.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)state.value.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(state.value.server)else state.value.servers.filter{it.enabled}
+                val snapshot=state.value
+                val options=snapshot.settings.probes.validated()
+                val targets=if(serverId!=null)snapshot.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)snapshot.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(snapshot.server)else snapshot.servers.filter{it.enabled}
                 val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
                 val now=System.currentTimeMillis()
                 // Cache only successful automatic measurements, not manual checks or errors.
-                val fingerprints=eligible.associate { it.id to repository.probeFingerprint(it) }
-                val allowed=eligible.filterNot { automatic && repository.freshProbe(it,now) }
-                    .sortedByDescending { it.id==state.value.selected }
+                val network=NetworkIdentity.current(getApplication())
+                val fingerprints=eligible.associate { it.id to repository.probeFingerprint(it,snapshot.settings,network) }
+                val allowed=eligible.filterNot { automatic && repository.freshProbe(it,now,snapshot.settings,network) }
+                    .sortedByDescending { it.id==snapshot.selected }
                 targets.filterNot{it in eligible}.forEach{repository.measurement(it.id,null,options.mode.name,"CONSENT_REQUIRED")}
                 if(allowed.isEmpty())return@launch
                 if(!BuildConfig.SIGNET_ACCOUNT) {
@@ -129,13 +132,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _probingIds.value=allowed.map{it.id}.toSet()
                     coroutineScope {
                         val app=getApplication<Application>()
-                        val lowRam=app.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
-                        val powerSave=app.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
-                        val workerLimit = if (powerSave || automatic) 2 else if (lowRam) 4 else 8
-                        repeat(minOf(options.parallelism,workerLimit,allowed.size)) { index ->
+                        val manager=app.getSystemService(android.app.ActivityManager::class.java)
+                        val power=app.getSystemService(android.os.PowerManager::class.java)
+                        fun capacity():Int {
+                            val memory=android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+                            return ProbeConcurrency.limit(options.parallelism,allowed.size,memory.availMem,memory.threshold,
+                                Runtime.getRuntime().availableProcessors(),manager.isLowRamDevice,power.isPowerSaveMode,automatic,memory.lowMemory)
+                        }
+                        val workerLimit=capacity()
+                        val budget=java.util.concurrent.atomic.AtomicInteger(workerLimit)
+                        val lastBudgetCheck=java.util.concurrent.atomic.AtomicLong(android.os.SystemClock.elapsedRealtime())
+                        ConnectionLog.add("PROBE","POOL_CONFIG","workers=$workerLimit")
+                        repeat(workerLimit) { index ->
                             launch {
                                 Probes.withWorker(getApplication(),index+1) {
-                                for(server in queue) {
+                                while(true) {
+                                    val checked=lastBudgetCheck.get();val currentTime=android.os.SystemClock.elapsedRealtime()
+                                    if(currentTime-checked>=1000&&lastBudgetCheck.compareAndSet(checked,currentTime)) {
+                                        val limit=capacity();val previousBudget=budget.getAndUpdate { minOf(it,limit) }
+                                        if(limit<previousBudget)ConnectionLog.add("PROBE","POOL_BACKPRESSURE","workers=$limit")
+                                    }
+                                    if(index>=budget.get())break
+                                    val server=queue.receiveCatching().getOrNull()?:break
                                     try {
                                         val samples=mutableListOf<Long>()
                                         var status="FAILED"
@@ -157,6 +175,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                             if(attempt<options.attempts-1)delay(options.intervalMs.toLong())
                                         }
                                         val complete=samples.size==options.attempts
+                                        if(status in setOf("SERVICE_ERROR","CORE_BUSY")) {
+                                            val reduced=budget.updateAndGet { (it/2).coerceAtLeast(1) }
+                                            ConnectionLog.add("PROBE","POOL_BACKPRESSURE","workers=$reduced")
+                                        }
                                         repository.measurement(server.id,if(complete)samples.sorted()[samples.size/2]else null,
                                             options.mode.name,if(complete)"OK"else status.takeUnless{it=="OK"}?:"FAILED",fingerprints[server.id])
                                     } finally { _probingIds.update{it-server.id} }

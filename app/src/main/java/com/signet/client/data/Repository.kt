@@ -32,25 +32,25 @@ class Repository(private val context: Context, private val vault: Vault, private
     private val probeCache = context.getSharedPreferences("probe_cache_v1", Context.MODE_PRIVATE)
     private val probeFingerprints = java.util.concurrent.ConcurrentHashMap<String,String>()
     private var probeSave: Job? = null
-    fun probeFingerprint(server:Server, settings:Settings=state.value.settings):String =
+    fun probeFingerprint(server:Server, settings:Settings=state.value.settings,network:String=com.signet.client.vpn.NetworkIdentity.current(context)):String =
         com.signet.client.vpn.ProbeFreshness.fingerprint(server.config,
             settings.probes.json().toString()+"|"+settings.dns+"|"+settings.preferRustCore+"|"+settings.routingPreset,
-            com.signet.client.vpn.NetworkIdentity.current(context))
-    fun freshProbe(server:Server, now:Long):Boolean =
+            network)
+    fun freshProbe(server:Server, now:Long,settings:Settings=state.value.settings,network:String=com.signet.client.vpn.NetworkIdentity.current(context)):Boolean =
         com.signet.client.vpn.ProbeFreshness.isFresh(server.checkedAt,now,server.available==true&&server.latencyMs!=null,
-            probeFingerprints[server.id]==probeFingerprint(server))
+            probeFingerprints[server.id]==probeFingerprint(server,settings,network))
     private fun probeKey(server:Server):String {
         val hash=java.security.MessageDigest.getInstance("SHA-256")
         return hash.digest((server.id+"\u0000"+server.config).toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     }
-    private fun restoreProbe(server:Server, settings:Settings):Server {
+    private fun restoreProbe(server:Server, settings:Settings,network:String):Server {
         return runCatching {
             val entry=JSONObject(probeCache.getString(probeKey(server),null)?:return server)
             val checked=entry.getLong("checked")
             val latency=entry.getLong("latency")
             val mode=settings.probes.mode.name
             if(latency<0 || !com.signet.client.vpn.ProbeFreshness.isFresh(checked,System.currentTimeMillis(),true,entry.getString("mode")==mode) ||
-                entry.optString("fingerprint")!=probeFingerprint(server,settings)) server
+                entry.optString("fingerprint")!=probeFingerprint(server,settings,network)) server
             else {
                 probeFingerprints[server.id]=entry.getString("fingerprint")
                 server.copy(latencyMs=latency,available=true,checkedAt=checked,probeMode=mode,probeMessage="OK")
@@ -59,8 +59,9 @@ class Repository(private val context: Context, private val vault: Vault, private
     }
     private fun saveProbeCache(next:AppState) {
         val now=System.currentTimeMillis()
+        val network=com.signet.client.vpn.NetworkIdentity.current(context)
         val editor=probeCache.edit().clear()
-        next.servers.filter { freshProbe(it,now) }.take(500).forEach {
+        next.servers.filter { freshProbe(it,now,next.settings,network) }.take(500).forEach {
             editor.putString(probeKey(it),JSONObject().put("checked",it.checkedAt).put("latency",it.latencyMs).put("mode",it.probeMode).put("fingerprint",probeFingerprints[it.id]).toString())
         }
         editor.apply()
@@ -81,7 +82,8 @@ class Repository(private val context: Context, private val vault: Vault, private
                             id = s.getString("id"), favorite = s.optBoolean("favorite"), successes = s.optInt("successes"), originalConfig = s.optString("original").takeIf { it.isNotEmpty() } ?: s.getString("config"))
                     }, Profiles.userInfo(o.optString("info")), o.optLong("updated"),o.optString("ageKey"),o.optJSONObject("metadata")?.let(SubscriptionMetadata::parse)?:SubscriptionMetadata(),o.optString("format","XRAY_JSON"),oauthConsent=o.optBoolean("oauthConsent"))
             }
-            _state.value = AppState(loaded.map { sub -> sub.copy(servers=sub.servers.map { restoreProbe(it,settings) }) }, saved?.optString("selected"), settings)
+            val network=com.signet.client.vpn.NetworkIdentity.current(context)
+            _state.value = AppState(loaded.map { sub -> sub.copy(servers=sub.servers.map { restoreProbe(it,settings,network) }) }, saved?.optString("selected"), settings)
             unlocked=true
             if(saved==null) persist()
             _state.update { it.copy(ready=true) }
