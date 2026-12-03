@@ -2,7 +2,8 @@ name: Android
 # Runtime UI/native fixture targets Universal; the build job compiles both editions for regression.
 on:
   push:
-    branches: [main, feature/android-0.2.0, feature/rust-core, feature/stability-0.2.27]
+    branches: [main, feature/android-0.2.0, feature/rust-core]
+    # Stability branch has an open PR; its required checks run on pull_request.
   pull_request:
   workflow_dispatch:
 
@@ -14,7 +15,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      # Resolve and verify dependencies without a previous runner's Gradle cache.
+      # Reuse downloaded modules only; strict verification remains enabled.
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle/ci-user-home
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +23,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-build-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -67,6 +76,14 @@ jobs:
           done
       - name: Verify installable APK signatures, ABIs and 16 KB alignment
         run: python3 scripts/verify-apks.py
+      - name: Save verified Gradle dependency cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -126,6 +143,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Gradle dependency cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: gradle-verified-v1-${{ runner.os }}-${{ runner.arch }}-runtime-${{ hashFiles('**/*.gradle.kts', '**/*.gradle', 'gradle.properties', 'gradle/**') }}
       - name: Prepare authorized loopback transport fixtures
         shell: bash
         run: |
@@ -170,6 +195,14 @@ jobs:
       - run: python3 scripts/fetch-native.py
       - name: Compile instrumented APKs with strict verification
         run: chmod +x gradlew && bash scripts/ci-gradle.sh --max-workers=2 :app:assembleExternalDebug :app:assembleExternalRelease :app:assembleExternalDebugAndroidTest
+      - name: Save verified Gradle dependency cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run Android UI and native TUN tests
         shell: bash
         run: |
