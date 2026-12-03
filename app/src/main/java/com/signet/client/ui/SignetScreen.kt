@@ -234,7 +234,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
     val active=vpn.tunActive||phase in listOf(VpnPhase.CONNECTED,VpnPhase.CONNECTING,VpnPhase.RECONNECTING)
     val server=if(phase==VpnPhase.CONNECTED)state.servers.firstOrNull{it.id==vpn.serverId}else state.server
     val display=remember(state.servers,server?.id){com.signet.core.ServerDisplayModel.all(state.subscriptions.firstOrNull{it.servers.any{node->node.id==server?.id}}?.servers.orEmpty(),hostNames=!BuildConfig.SIGNET_ACCOUNT)[server?.id]}
-    val status=when(phase){VpnPhase.CONNECTED->"Подключено";VpnPhase.CONNECTING->"Подключение";VpnPhase.RECONNECTING->"Переподключение";VpnPhase.ERROR->"Ошибка подключения";VpnPhase.DISCONNECTING->"Отключение";else->"Не подключено"}
+    val status=when(phase){VpnPhase.CONNECTED->if(vpn.proxyOnly)"Прокси подключён"else"Подключено";VpnPhase.CONNECTING->if(vpn.proxyOnly)"Подключение прокси"else"Подключение";VpnPhase.RECONNECTING->"Переподключение";VpnPhase.ERROR->"Ошибка подключения";VpnPhase.DISCONNECTING->"Отключение";else->"Не подключено"}
     @Composable fun controls() {
         val selectedSubscription=state.subscriptions.firstOrNull{sub->sub.servers.any{it.id==server?.id}}
         if(!BuildConfig.SIGNET_ACCOUNT && state.subscriptions.isNotEmpty()) {
@@ -309,7 +309,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
             }
         }
         }
-        val actionLabel=if(phase==VpnPhase.DISCONNECTING)"Отключение…"else if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))"Отменить подключение"else if(phase==VpnPhase.ERROR&&vpn.tunActive)"Снять блокировку трафика"else if(active)"Отключиться"else if(server==null)"Добавить подписку"else if(phase==VpnPhase.ERROR)"Повторить подключение"else"Подключиться"
+        val actionLabel=if(phase==VpnPhase.DISCONNECTING)"Отключение…"else if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))"Отменить подключение"else if(phase==VpnPhase.ERROR&&vpn.tunActive)"Снять блокировку трафика"else if(active)"Отключиться"else if(server==null)"Добавить подписку"else if(phase==VpnPhase.ERROR)"Повторить подключение"else if(state.settings.proxyOnly)"Запустить прокси"else"Подключиться"
         val action:()->Unit={
             // Respect system touch-feedback settings. No VIBRATE permission or timed vibration.
             buttonView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
