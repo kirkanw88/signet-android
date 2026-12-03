@@ -56,13 +56,13 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           # Unit/lint/debug checks have a smaller memory footprint.
-          ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=2 \
+          bash scripts/ci-gradle.sh --max-workers=2 \
             :core:test :app:testSignetDebugUnitTest :app:testExternalDebugUnitTest \
             :app:lintSignetDebug :app:lintExternalDebug :app:assembleDebug
           # Packaging multiple ABI-split release variants together exhausted the default 2 GiB heap.
           # Keep strict dependency verification and full release coverage; isolate packaging per flavor.
           for flavor in External Signet; do
-            ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=1 \
+            bash scripts/ci-gradle.sh --max-workers=1 \
               '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' ":app:assemble${flavor}Release"
           done
       - name: Verify installable APK signatures, ABIs and 16 KB alignment
@@ -169,7 +169,7 @@ jobs:
           wait "$signet_emulator_pid"
       - run: python3 scripts/fetch-native.py
       - name: Compile instrumented APKs with strict verification
-        run: chmod +x gradlew && ./gradlew --dependency-verification strict --no-daemon --stacktrace --max-workers=2 :app:assembleExternalDebug :app:assembleExternalRelease :app:assembleExternalDebugAndroidTest
+        run: chmod +x gradlew && bash scripts/ci-gradle.sh --max-workers=2 :app:assembleExternalDebug :app:assembleExternalRelease :app:assembleExternalDebugAndroidTest
       - name: Run Android UI and native TUN tests
         shell: bash
         run: |
