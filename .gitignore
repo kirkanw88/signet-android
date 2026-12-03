@@ -35,6 +35,7 @@ secrets.properties
 keystore.properties
 
 # Release artifacts
+/dist/
 release/
 *.apk
 *.aab

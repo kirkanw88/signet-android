@@ -16,7 +16,7 @@ import java.io.File
 /** Uses only APIs present at 5ad6174; the same test APK runs before and after install -r. */
 @RunWith(AndroidJUnit4::class)
 class UpgradeCompatibilityTest {
-    @Test fun upgradeRetainsInstallationSubscriptionsSettingsAndHistory()=runBlocking {
+    @Test fun upgradeRetainsInstallationSubscriptionsSettingsAndHistory()=runBlocking<Unit> {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val stage=InstrumentationRegistry.getArguments().getString("upgradeStage")
         require(stage in setOf("before","after"))
