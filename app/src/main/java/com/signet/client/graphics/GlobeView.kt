@@ -221,7 +221,7 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
         detailReady=false;detailKey=null
         frameReady=false;renderedCountry=null
         // Context can be recreated after backgrounding. Every GPU object is owned by this context.
-        GLES20.glClearColor(5f/255, 8f/255, 22f/255, 1f)
+        GLES20.glClearColor(16f/255, 19f/255, 24f/255, 1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST); GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         program = GLES20.glCreateProgram()
@@ -261,7 +261,7 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
                     vec3 color=pow(max(linear,vec3(0.0)),vec3(0.4545));
                     float ocean=smoothstep(0.025,0.15,earth.b-max(earth.r,earth.g)*0.9);
                     color+=vec3(0.65,0.78,0.9)*pow(max(dot(reflect(-sun,normal),vec3(0.0,0.0,1.0)),0.0),36.0)*ocean*sunlight*0.16;
-                    color+=vec3(0.06,0.22,0.42)*rim*(0.06+sunlight*0.6);
+                    color+=vec3(0.15,0.23,0.33)*rim*(0.04+sunlight*0.38);
                     if(uPremium>0.5){
                         // Scene-matched high-dynamic-range effect in the fragment shader.
                         // Preserve natural land texture and warm city lights, avoiding a flat cyan overlay.
@@ -297,7 +297,7 @@ class GlobeRenderer(private val context: Context,initialHigh:Boolean=false) : GL
                 } else if(uMode==6){
                     // Match SpaceBackdrop exactly: same star texture, opacity and theme overlay.
                     // The globe viewport must not become a darker rectangular panel.
-                    vec3 screenBackground=vec3(5.0/255.0,8.0/255.0,22.0/255.0);
+                    vec3 screenBackground=vec3(16.0/255.0,19.0/255.0,24.0/255.0);
                     vec3 space=mix(screenBackground,texture2D(uTexture,vUv).rgb,0.72);
                     space=mix(space,vec3(244.0/255.0,247.0/255.0,252.0/255.0),0.97*uLightTheme);
                     gl_FragColor=vec4(space,1.0);
