@@ -73,6 +73,39 @@ class ClientIntegrationTest {
             assertFalse(connected.tunActive)
             val access=requireNotNull(VpnState.proxyAccess.value)
             assertEquals(port,access.port)
+            // Exercise SOCKS5 username/password negotiation and domain-name CONNECT.
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress("127.0.0.1",port),5000)
+                socket.soTimeout=10000
+                val input=java.io.DataInputStream(socket.getInputStream())
+                val output=socket.getOutputStream()
+                output.write(byteArrayOf(5,1,2));output.flush()
+                assertEquals(5,input.readUnsignedByte())
+                assertEquals(2,input.readUnsignedByte())
+                val user=access.username.toByteArray(Charsets.UTF_8)
+                val pass=access.password.toByteArray(Charsets.UTF_8)
+                output.write(byteArrayOf(1,user.size.toByte()));output.write(user)
+                output.write(pass.size);output.write(pass);output.flush()
+                assertEquals(1,input.readUnsignedByte())
+                assertEquals(0,input.readUnsignedByte())
+                val host="example.com".toByteArray(Charsets.US_ASCII)
+                output.write(byteArrayOf(5,1,0,3,host.size.toByte()));output.write(host)
+                output.write(byteArrayOf(1,187.toByte()));output.flush()
+                assertEquals(5,input.readUnsignedByte())
+                assertEquals(0,input.readUnsignedByte())
+                assertEquals(0,input.readUnsignedByte())
+                val addressLength=when(input.readUnsignedByte()){1->4;3->input.readUnsignedByte();4->16;else->error("Invalid SOCKS address")}
+                input.readFully(ByteArray(addressLength+2))
+                val factory=javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                (factory.createSocket(socket,"example.com",443,true) as javax.net.ssl.SSLSocket).use { tls ->
+                    tls.sslParameters=tls.sslParameters.apply{endpointIdentificationAlgorithm="HTTPS"}
+                    tls.startHandshake()
+                    tls.outputStream.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    tls.outputStream.flush()
+                    val status=tls.inputStream.bufferedReader().readLine()
+                    assertTrue("SOCKS5 must carry authenticated HTTPS",status?.startsWith("HTTP/1.1 200")==true)
+                }
+            }
             val proxy=java.net.Proxy(java.net.Proxy.Type.HTTP,java.net.InetSocketAddress("127.0.0.1",port))
             val denied=OkHttpClient.Builder().proxy(proxy).callTimeout(10,TimeUnit.SECONDS).build()
             try {
