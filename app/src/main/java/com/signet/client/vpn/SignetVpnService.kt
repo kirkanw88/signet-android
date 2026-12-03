@@ -66,11 +66,14 @@ class SignetVpnService : VpnService() {
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { changedNetwork() }
         override fun onLost(network: Network) { changedNetwork() }
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { changedNetwork() }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { changedNetwork() }
     }
     private var networkJob: Job? = null
     private val recoveryEvents = Channel<Unit>(Channel.CONFLATED)
     private val unlockPending = AtomicBoolean(false)
     private var attemptedNetwork: Network? = null
+    private var attemptedLink: String? = null
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT && requested) {
@@ -93,7 +96,7 @@ class SignetVpnService : VpnService() {
                 if (!requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
                 val physical = physicalNetwork() ?: return@withLock false
                 val phase = VpnState.status.value.phase
-                val changed = physical != attemptedNetwork
+                val changed = physical != attemptedNetwork || NetworkIdentity.link(connectivity,physical) != attemptedLink
                 when (recoveryDecision(phase, changed, unlock)) {
                     RecoveryDecision.NONE -> false
                     RecoveryDecision.RECONNECT -> true
@@ -170,6 +173,7 @@ class SignetVpnService : VpnService() {
             require(TemplateCompatibility.numericAddress(settings.dns)) { "Укажите IP DNS-сервера" }
             val physical=physicalNetwork()?:error("Нет доступной сети")
             attemptedNetwork = physical
+            attemptedLink = NetworkIdentity.link(connectivity,physical)
             val linkDns=connectivity.getLinkProperties(physical)?.dnsServers.orEmpty()
             val bootstrap=linkDns.firstOrNull{it is Inet4Address}?:linkDns.firstOrNull()
             val dns=bootstrap?.hostAddress?:settings.dns
@@ -260,16 +264,20 @@ class SignetVpnService : VpnService() {
         try {
             while (currentCoroutineContext().isActive && requested) {
                 delay(3000)
+                val keepWatching=mutex.withLock {
+                // A cancelled watchdog must never stop the replacement session.
+                currentCoroutineContext().ensureActive()
+                if(!requested || VpnState.status.value.phase!=VpnPhase.CONNECTED)return@withLock false
                 if (!runCatching { engine.running() }.getOrDefault(false)) {
                     stopCore(closeTun=false)
                     fail("Ядро VPN остановилось")
-                    break
+                    return@withLock false
                 }
                 if(SystemClock.elapsedRealtime()>=nextHealth) {
                     val reachable=if(proxySession)localProxy.healthy(repository.state.value.settings.connectionCheckUrl)else ConnectionHealth.check(repository.state.value.settings.connectionCheckUrl,attempts=1,throughTunnel=true,tunnelDnsAddress=engine.dnsAddress).healthy
                     failures=if(reachable)0 else failures+1;nextHealth=SystemClock.elapsedRealtime()+30_000
                     if(reachable)retryCount=0
-                    if(failures>=3){stopCore(closeTun=false);fail("VPN перестал передавать HTTPS-трафик");break}
+                    if(failures>=3){stopCore(closeTun=false);fail("VPN перестал передавать HTTPS-трафик");return@withLock false}
                 }
                 runCatching {
                     val nativeTraffic=engine.traffic()
@@ -290,6 +298,9 @@ class SignetVpnService : VpnService() {
                         VpnState.status.update{it.copy(uploaded=uploaded,downloaded=downloaded,uploadRate=rates.upload,downloadRate=rates.download)}
                     }
                 }
+                true
+                }
+                if(!keepWatching)break
             }
         } finally { client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
     }
@@ -323,7 +334,7 @@ class SignetVpnService : VpnService() {
         if(proxySession){runCatching { localProxy.stop() };proxySession=false}else runCatching { engine.stop(this) }
         if(closeTun){runCatching { tun?.close() }; tun = null}
     }
-    override fun onRevoke() { requested = false; connectJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
+    override fun onRevoke() { requested = false; connectJob?.cancel(); networkJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
     override fun onDestroy() {
         requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }; stopCore()
         VpnState.status.value = VpnStatus(); runCatching { VpnWidget.update(this) }; super.onDestroy()
