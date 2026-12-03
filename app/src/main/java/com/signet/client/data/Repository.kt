@@ -111,6 +111,7 @@ class Repository(private val context: Context, private val vault: Vault, private
         awaitReady()
         importMutex.withLock { mutex.withLock {
             check(unlocked)
+            com.signet.client.vpn.AutomationAccess.disable(context)
             val current = state.value
             val defaults = Settings()
             val subscriptions = if (full) emptyList() else current.subscriptions.map { sub ->

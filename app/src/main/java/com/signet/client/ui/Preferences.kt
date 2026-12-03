@@ -53,6 +53,7 @@ private val Accent:Color @Composable get()=AppColors.accent
     val vpn by model.vpn.collectAsStateWithLifecycle()
     val proxyAccess by VpnState.proxyAccess.collectAsStateWithLifecycle()
     var revealProxyPassword by remember(proxyAccess){mutableStateOf(false)}
+    var automationEnabled by remember { mutableStateOf(AutomationAccess.enabled(context)) }
     val update by model.updates.state.collectAsStateWithLifecycle()
     val report by model.diagnostic.collectAsStateWithLifecycle()
     val logLines by ConnectionLog.entries.collectAsStateWithLifecycle()
@@ -135,6 +136,23 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
             }
             "connection"->{
+                SettingsCard {
+                    SettingsHeading("Автоматизация")
+                    SettingsToggle("Управление из Tasker","Только с личным ключом доступа",automationEnabled) { enabled ->
+                        if(!enabled) { AutomationAccess.disable(context);automationEnabled=false }
+                        else {
+                            val token=AutomationAccess.enable(context)
+                            automationEnabled=true
+                            val clip=ClipData.newPlainText("Signet automation key",token)
+                            if(android.os.Build.VERSION.SDK_INT>=33)clip.description.extras=android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE,true)
+                            }
+                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                            model.repository.notify("Ключ автоматизации скопирован. Не передавайте его другим приложениям без необходимости.")
+                        }
+                    }
+                    if(automationEnabled)TextButton(onClick={AutomationAccess.disable(context);automationEnabled=false}){Text("Отозвать ключ доступа")}
+                }
                 if(android.os.Build.VERSION.SDK_INT>=29) SettingsCard {
                     SettingsHeading("Режим подключения")
                     val editable=vpn.phase==VpnPhase.DISCONNECTED

@@ -35,6 +35,9 @@
         <receiver android:name=".vpn.BootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
         </receiver>
+        <receiver android:name=".vpn.AutomationReceiver" android:exported="true">
+            <intent-filter><action android:name="${applicationId}.AUTOMATION" /></intent-filter>
+        </receiver>
         <receiver android:name=".data.UpdateInstallReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
@@ -45,5 +48,6 @@
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
         </service>
         <service android:name="com.signet.client.vpn.ProbeService" android:exported="false" android:process=":probe" />
+        <service android:name=".vpn.GeoValidationService" android:exported="false" android:process=":probeGeo" />
     </application>
 </manifest>
