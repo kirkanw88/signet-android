@@ -34,12 +34,15 @@ class UpgradeCompatibilityTest {
             val server=sub.servers.single()
             repository.select(server.id);repository.favorite(server.id);repository.success(server.id)
             repository.pinSubscription(sub.id);repository.toggleSubscription(sub.id)
-            repository.settings(repository.state.value.settings.copy(theme="light",dns="9.9.9.9"))
+            repository.settings(repository.state.value.settings.copy(
+                theme="light",dns="9.9.9.9",proxyOnly=true,autoConnect=true,connectOnBoot=true
+            ))
+            context.getSharedPreferences("automation-v1",0).edit().putString("capabilityHash","legacy-fixture").commit()
             marker.writeText(JSONObject().put("installation",installation()).put("subscription",sub.id)
                 .put("server",server.id).put("config",server.config).toString())
         } else {
             @Suppress("DEPRECATION") val version=context.packageManager.getPackageInfo(context.packageName,0).versionCode
-            assertEquals("Wrong upgrade version",290002,version)
+            assertEquals("Wrong upgrade version",290003,version)
             val expected=JSONObject(marker.readText())
             val state=repository.state.value
             val sub=state.subscriptions.single()
@@ -53,6 +56,12 @@ class UpgradeCompatibilityTest {
             assertTrue(sub.id in state.settings.pinnedSubscriptions)
             assertTrue(sub.id in state.settings.collapsedSubscriptions)
             assertEquals("light",state.settings.theme);assertEquals("9.9.9.9",state.settings.dns)
+            assertFalse(state.settings.proxyOnly)
+            assertFalse(state.settings.autoConnect)
+            assertFalse(state.settings.connectOnBoot)
+            assertTrue(context.getSharedPreferences("automation-v1",0).all.isEmpty())
+            val external=android.content.Intent(context.packageName+".AUTOMATION").setPackage(context.packageName)
+            assertTrue(context.packageManager.queryBroadcastReceivers(external,0).isEmpty())
             repository.reset(false)
             assertTrue("Partial reset changed HWID",installation()==expected.getString("installation"))
             assertTrue("Partial reset removed subscriptions",repository.state.value.subscriptions.size==1)

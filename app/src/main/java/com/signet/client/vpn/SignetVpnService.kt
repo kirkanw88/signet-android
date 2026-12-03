@@ -85,6 +85,7 @@ class SignetVpnService : VpnService() {
     private val unlockPending = AtomicBoolean(false)
     private var attemptedNetwork: Network? = null
     private var attemptedLink: String? = null
+    private fun recoveryEnabled() = !com.signet.client.BuildConfig.SIGNET_ACCOUNT || repository.state.value.settings.reconnect
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT && requested) {
@@ -105,7 +106,7 @@ class SignetVpnService : VpnService() {
             val unlock = unlockPending.getAndSet(false)
             val generation=commandGeneration.get()
             val recover = mutex.withLock {
-                if (generation!=commandGeneration.get() || !requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
+                if (generation!=commandGeneration.get() || !requested || permanentFailure || !recoveryEnabled()) return@withLock false
                 val physical = physicalNetwork()
                 if(physical==null) {
                     // Keep the existing TUN as a leak guard, but do not claim connectivity
@@ -132,7 +133,7 @@ class SignetVpnService : VpnService() {
                     }
                 }
             }
-            if (recover && generation==commandGeneration.get() && requested && !permanentFailure && repository.state.value.settings.reconnect) {
+            if (recover && generation==commandGeneration.get() && requested && !permanentFailure && recoveryEnabled()) {
                 // Existing retries can finish first; do not cancel a job inside reconnect().
                 if (networkJob?.isActive == true && VpnState.status.value.phase != VpnPhase.CONNECTED) continue
                 retryCount = 0
@@ -229,7 +230,7 @@ class SignetVpnService : VpnService() {
             selected=com.signet.core.RoutingPresets.apply(selected,settings.routingPreset)
             val useProxy=explicitProxyRequest && settings.proxyOnly && Build.VERSION.SDK_INT>=29 && !isAlwaysOn && !isLockdownEnabled
             if(explicitProxyRequest && !useProxy) { permanentFailure=true; fail("Proxy Only недоступен при Always-on VPN или ограничениях Android"); return@withLock }
-            engine = EngineFactory.create(if(useProxy)false else settings.preferRustCore)
+            engine = EngineFactory.create(com.signet.client.BuildConfig.SIGNET_ACCOUNT&&!useProxy&&settings.preferRustCore)
             ConnectionLog.add("CORE", "SELECTED", engine.name)
             require(TemplateCompatibility.numericAddress(settings.dns)) { "Укажите IP DNS-сервера" }
             val physical=physicalNetwork()?:error("Нет доступной сети")
@@ -396,12 +397,12 @@ class SignetVpnService : VpnService() {
         if(!requested||runningGeneration!=commandGeneration.get())return
         VpnState.status.value = VpnStatus(VpnPhase.ERROR, error = message,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         notification(message)
-        if(requested && !permanentFailure && repository.state.value.settings.reconnect && retryCount<3) {
+        if(requested && !permanentFailure && recoveryEnabled() && retryCount<3) {
             retryCount++;networkJob?.cancel()
             val generation=runningGeneration
             networkJob=scope.launch { delay(2_000L shl (retryCount-1));if(requested)reconnect(generation) }
         }
-        if (!repository.state.value.settings.reconnect) { requested = false;if(tun==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()} }
+        if (!recoveryEnabled()) { requested = false;if(tun==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()} }
     }
     private fun notification(text: String) {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)

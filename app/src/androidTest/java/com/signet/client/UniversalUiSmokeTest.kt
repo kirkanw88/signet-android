@@ -33,24 +33,17 @@ class UniversalUiSmokeTest {
         compose.onNodeWithTag("home-connect").assertExists()
         compose.onNodeWithText("Добавить подписку").assertExists()
         compose.onNodeWithContentDescription("Настройки").performClick()
-        // All six Universal categories are reachable from the main settings page.
-        listOf("Внешний вид","Подключение","Сеть и маршрутизация","Ping","Диагностика","О приложении").forEach {
-            compose.onNodeWithText(it).assertExists()
+        listOf("Оформление","Маршрутизация","Приложения","Автоподключение",
+            "Проверить обновления","Журнал подключения","Частичный сброс","Полный сброс").forEach {
+            compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
         }
-        compose.onNodeWithText("Внешний вид").performClick()
-        compose.onNodeWithText("Высокое качество").assertExists()
-        compose.onNodeWithText("Уменьшить движение").assertExists()
-        compose.onNodeWithText("Показывать отправку и получение").assertExists()
-        compose.onNodeWithContentDescription("Назад").performClick()
-        compose.onNodeWithText("Подключение").performClick()
-        compose.onNodeWithText("Подключаться при открытии").assertExists()
-        compose.onNodeWithContentDescription("Назад").performClick()
-        compose.onNodeWithText("Ping").performClick()
-        compose.onNodeWithText("Настройки Ping").assertExists()
-        compose.onNodeWithText("Ping при запуске").assertExists()
-        compose.onNodeWithContentDescription("Назад").performClick()
-        compose.onNodeWithText("О приложении").performClick()
-        compose.onNodeWithText("Проверить обновления").assertExists()
+        for(label in listOf("Настройки Ping","DNS","Сетевое ядро","Proxy Only","Управление из Tasker")){
+            compose.onNodeWithText(label).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Оформление").performScrollTo().performClick()
+        compose.onNodeWithText("Светлое").performClick()
+        compose.onNodeWithText("Журнал подключения").performScrollTo().performClick()
+        compose.onNodeWithText("Экспорт").assertExists()
         compose.onNodeWithContentDescription("Назад").performClick()
         compose.onNodeWithContentDescription("Назад").performClick()
         compose.onNodeWithContentDescription("Добавить подписку").performClick()

@@ -113,7 +113,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             automaticProbe=automatic
             try {
                 val snapshot=state.value
-                val options=snapshot.settings.probes.validated()
+                val options=snapshot.settings.effectiveProbes().validated()
                 val targets=if(serverId!=null)snapshot.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)snapshot.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(snapshot.server)else snapshot.servers.filter{it.enabled}
                 val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
                 val now=System.currentTimeMillis()

@@ -34,7 +34,7 @@ class Repository(private val context: Context, private val vault: Vault, private
     private var probeSave: Job? = null
     fun probeFingerprint(server:Server, settings:Settings=state.value.settings,network:String=com.signet.client.vpn.NetworkIdentity.current(context)):String =
         com.signet.client.vpn.ProbeFreshness.fingerprint(server.config,
-            "probe-profile-v2|"+settings.probes.json()+"|"+settings.dns+"|"+settings.geoAutoUpdate,
+            "probe-profile-v2|"+settings.effectiveProbes().json()+"|"+settings.dns+"|"+settings.geoAutoUpdate,
             network)
     fun freshProbe(server:Server, now:Long,settings:Settings=state.value.settings,network:String=com.signet.client.vpn.NetworkIdentity.current(context)):Boolean =
         com.signet.client.vpn.ProbeFreshness.isFresh(server.checkedAt,now,server.available==true&&server.latencyMs!=null,
@@ -48,7 +48,7 @@ class Repository(private val context: Context, private val vault: Vault, private
             val entry=JSONObject(probeCache.getString(probeKey(server),null)?:return server)
             val checked=entry.getLong("checked")
             val latency=entry.getLong("latency")
-            val mode=settings.probes.mode.name
+            val mode=settings.effectiveProbes().mode.name
             if(latency<0 || !com.signet.client.vpn.ProbeFreshness.isFresh(checked,System.currentTimeMillis(),true,entry.getString("mode")==mode) ||
                 entry.optString("fingerprint")!=probeFingerprint(server,settings,network)) server
             else {
@@ -114,7 +114,6 @@ class Repository(private val context: Context, private val vault: Vault, private
         awaitReady()
         importMutex.withLock { mutex.withLock {
             check(unlocked)
-            com.signet.client.vpn.AutomationAccess.disable(context)
             val current = state.value
             val defaults = Settings()
             val subscriptions = if (full) emptyList() else current.subscriptions.map { sub ->

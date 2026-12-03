@@ -15,6 +15,10 @@ data class Settings(
     val hwid: Boolean = true, val probes:ProbeSettings=ProbeSettings(),val automaticUpdates:Boolean=true,
     val connectionCheckUrl:String=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL,val logging:Boolean=true,val theme:String="dark",val collapsedSubscriptions:Set<String> = emptySet(),val pinnedSubscriptions:Set<String> = emptySet(),val showTrafficRates:Boolean=true,val preferRustCore:Boolean=false,val routingPreset:String="subscription",val connectOnBoot:Boolean=false,val geoAutoUpdate:Boolean=false,val proxyOnly:Boolean=false,val proxyPort:Int=10808
 )
+internal fun Settings.effectiveProbes():ProbeSettings =
+    if(com.signet.client.BuildConfig.SIGNET_ACCOUNT) probes
+    else ProbeSettings(mode=com.signet.core.ProbeMode.XRAY, url=connectionCheckUrl, timeoutMs=6000)
+
 class SettingsStore(private val context: Context) {
     suspend fun load(): Settings {
         if(!com.signet.client.BuildConfig.SIGNET_ACCOUNT)context.settingsStore.edit{p->
@@ -23,6 +27,17 @@ class SettingsStore(private val context: Context) {
                 val key=stringPreferencesKey("connectionCheckUrl")
                 if(p[key]==null||p[key]?.trimEnd('/')=="https://example.com")p[key]=com.signet.core.UniversalDefaults.CONNECTION_URL
                 p[migration]=true
+            }
+            val simplified=booleanPreferencesKey("universal_vpn_only_v1")
+            if(p[simplified]!=true){
+                val proxy=booleanPreferencesKey("proxyOnly")
+                if(p[proxy]==true){
+                    p.remove(proxy)
+                    // Consent for a local proxy does not authorize an automatic VPN.
+                    p[booleanPreferencesKey("autoConnect")]=false
+                    p[booleanPreferencesKey("connectOnBoot")]=false
+                }
+                p[simplified]=true
             }
         }
         val p = context.settingsStore.data.first()
