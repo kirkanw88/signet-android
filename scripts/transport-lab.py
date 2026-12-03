@@ -128,6 +128,7 @@ def generate(root,binary):
     inbound[-1]["settings"]["decryption"]=decryption
     inbound.append(vless_server(10895,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')}))
     inbound.append(vless_server(10896,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')},True))
+    inbound.append({'listen':'127.0.0.1','port':10897,'protocol':'hysteria','settings':{'version':2,'users':[{'auth':'lab-hy2-password','email':'lab@example.invalid'}]},'streamSettings':{'network':'hysteria','security':'tls','tlsSettings':tls(root,True,'h3'),'hysteriaSettings':{'version':2}}})
     for port,alpn in ((10891,'h2'),(10892,'h3')):
         inbound.append({'listen':'127.0.0.1','port':port,'protocol':'masque','settings':{'users':[{'email':'lab@example.invalid','pass':'lab-password'}],'address':['10.17.0.1/24','fd17:abcd::1/64'],'mtu':1400},'streamSettings':{'network':'masque','security':'tls','tlsSettings':tls(root,True,alpn),'masqueSettings':{'path':'/signet'}}})
     redirects=[('198.18.0.1/32','127.0.0.1:18480'),('198.18.0.2/32','127.0.0.1:18443'),('198.18.0.3/32','127.0.0.1:18553')]
@@ -151,6 +152,7 @@ def generate(root,binary):
         profiles['xhttp-'+mode]=json.loads(json.dumps(profiles['xhttp']))
         profiles['xhttp-'+mode]['streamSettings']['xhttpSettings']['mode']=mode
     profiles['xdrive']=vless_client(10894,xdrive())
+    profiles['hysteria2']={'tag':'proxy','protocol':'hysteria','settings':{'version':2,'address':'127.0.0.1','port':10897},'streamSettings':{'network':'hysteria','security':'tls','tlsSettings':tls(root,False,'h3'),'hysteriaSettings':{'version':2,'auth':'lab-hy2-password'}}}
     profiles['xdrive']['settings']['vnext'][0]['users'][0]['encryption']=encryption
     profiles['xdrive']['mux']={'enabled':True,'concurrency':8,'xudpConcurrency':8,'xudpProxyUDP443':'reject'}
     for name,port,alpn in (('masque-h2',10891,'h2'),('masque-h3',10892,'h3')):

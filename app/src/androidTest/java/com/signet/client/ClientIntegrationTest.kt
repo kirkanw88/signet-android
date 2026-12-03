@@ -73,6 +73,41 @@ class ClientIntegrationTest {
             assertFalse(connected.tunActive)
             val access=requireNotNull(VpnState.proxyAccess.value)
             assertEquals(port,access.port)
+            // Password rejection must happen before any destination can be contacted.
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress("127.0.0.1",port),5000);socket.soTimeout=5000
+                val input=java.io.DataInputStream(socket.getInputStream());val output=socket.getOutputStream()
+                output.write(byteArrayOf(5,1,2));output.flush()
+                assertEquals(5,input.readUnsignedByte());assertEquals(2,input.readUnsignedByte())
+                val user=access.username.toByteArray();val wrong="incorrect".toByteArray()
+                output.write(byteArrayOf(1,user.size.toByte()));output.write(user);output.write(wrong.size);output.write(wrong);output.flush()
+                val accepted=runCatching {input.readUnsignedByte()==1&&input.readUnsignedByte()==0}.getOrDefault(false)
+                assertFalse("Incorrect SOCKS password accepted",accepted)
+            }
+            // UDP ASSOCIATE must use the authenticated control connection and carry actual DNS.
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress("127.0.0.1",port),5000);socket.soTimeout=10000
+                val input=java.io.DataInputStream(socket.getInputStream());val output=socket.getOutputStream()
+                output.write(byteArrayOf(5,1,2));output.flush()
+                assertEquals(5,input.readUnsignedByte());assertEquals(2,input.readUnsignedByte())
+                val user=access.username.toByteArray();val password=access.password.toByteArray()
+                output.write(byteArrayOf(1,user.size.toByte()));output.write(user);output.write(password.size);output.write(password);output.flush()
+                assertEquals(1,input.readUnsignedByte());assertEquals(0,input.readUnsignedByte())
+                output.write(byteArrayOf(5,3,0,1,0,0,0,0,0,0));output.flush()
+                assertEquals(5,input.readUnsignedByte());assertEquals(0,input.readUnsignedByte());assertEquals(0,input.readUnsignedByte())
+                val length=when(input.readUnsignedByte()){1->4;4->16;else->error("SOCKS UDP address")}
+                val address=ByteArray(length).also(input::readFully);val udpPort=input.readUnsignedShort()
+                val relay=java.net.InetAddress.getByAddress(address).let {if(it.isAnyLocalAddress)java.net.InetAddress.getByName("127.0.0.1")else it}
+                assertTrue("UDP relay escaped loopback",relay.isLoopbackAddress)
+                val query=byteArrayOf(0x12,0x34,1,0,0,1,0,0,0,0,0,0,4)+"echo".toByteArray()+byteArrayOf(6)+"signet".toByteArray()+byteArrayOf(4)+"test".toByteArray()+byteArrayOf(0,0,1,0,1)
+                val packet=byteArrayOf(0,0,0,1)+java.net.InetAddress.getByName("198.18.0.3").address+byteArrayOf(0,53)+query
+                java.net.DatagramSocket().use { udp ->
+                    udp.soTimeout=10000
+                    udp.send(java.net.DatagramPacket(packet,packet.size,relay,udpPort))
+                    val reply=java.net.DatagramPacket(ByteArray(4096),4096);udp.receive(reply)
+                    assertTrue("SOCKS UDP did not carry fixture DNS",reply.length>=4&&reply.data.copyOfRange(reply.length-4,reply.length).contentEquals(java.net.InetAddress.getByName("198.18.0.1").address))
+                }
+            }
             // Exercise SOCKS5 username/password negotiation and domain-name CONNECT.
             java.net.Socket().use { socket ->
                 socket.connect(java.net.InetSocketAddress("127.0.0.1",port),5000)
@@ -123,6 +158,21 @@ class ClientIntegrationTest {
                     assertTrue(it.body!!.string().contains("Example Domain"))
                 }
             }finally{client.connectionPool.evictAll();client.dispatcher.executorService.shutdown()}
+            context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+            withTimeout(15_000){VpnState.status.first{it.phase==VpnPhase.DISCONNECTED}}
+            java.net.ServerSocket().use { busy ->
+                busy.reuseAddress=true;busy.bind(java.net.InetSocketAddress("127.0.0.1",port))
+                context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("START_PROXY"))
+                withTimeout(20_000){VpnState.status.first{it.phase==VpnPhase.ERROR}}
+                assertFalse("Busy proxy port created a TUN",VpnState.status.value.tunActive)
+                assertNull("Busy port exposed proxy credentials",VpnState.proxyAccess.value)
+                assertFalse("Busy port left a native core running",NativeCore.call("getXrayState").optBoolean("running"))
+                delay(500)
+                assertEquals("Service teardown hid the error",VpnPhase.ERROR,VpnState.status.value.phase)
+            }
+            context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("START_PROXY"))
+            withTimeout(40_000){VpnState.status.first{it.phase==VpnPhase.CONNECTED}}
+            assertTrue("Proxy credentials must rotate after restart",requireNotNull(VpnState.proxyAccess.value).password!=access.password)
         }finally{
             context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
             try {

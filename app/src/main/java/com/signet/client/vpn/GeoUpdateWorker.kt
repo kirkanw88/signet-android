@@ -37,6 +37,7 @@ class GeoUpdateWorker(context: Context, params: WorkerParameters): CoroutineWork
         val stage = File(root,"stage-"+UUID.randomUUID()).apply { mkdirs() }
         val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(90,TimeUnit.SECONDS).build()
         try {
+            com.signet.client.data.ConnectionLog.add("GEO","UPDATE_STARTED")
             for ((name,project) in listOf("geoip.dat" to "geoip","geosite.dat" to "domain-list-community")) {
                 val asset = if(project=="geoip") name else "dlc.dat"
                 val url = "https://github.com/v2fly/"+project+"/releases/latest/download/"+asset
@@ -78,9 +79,13 @@ class GeoUpdateWorker(context: Context, params: WorkerParameters): CoroutineWork
             if(!SettingsStore(applicationContext).load().geoAutoUpdate)return@withContext Result.success()
             // Publish a complete immutable pair; existing core sessions keep their own directory.
             GeoAssets.publish(applicationContext,stage)
+            com.signet.client.data.ConnectionLog.add("GEO","UPDATE_PUBLISHED")
             Result.success()
         } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { if(runAttemptCount<2)Result.retry() else Result.failure() }
+        catch(e:Exception) {
+            com.signet.client.data.ConnectionLog.add("GEO","UPDATE_FAILED",e.javaClass.simpleName)
+            if(runAttemptCount<2)Result.retry() else Result.failure()
+        }
         finally { stage.deleteRecursively();client.connectionPool.evictAll();client.dispatcher.executorService.shutdown() }
     }
 }

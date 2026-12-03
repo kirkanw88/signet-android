@@ -359,9 +359,10 @@ class SignetVpnService : VpnService() {
         CoroutineScope(Dispatchers.IO).launch {
             mutex.withLock {
                 if(sessionOwner===this@SignetVpnService || sessionOwner==null) {
+                    val last=VpnState.status.value
                     stopCore();sessionOwner=null
                     ConnectionLog.flush()
-                    VpnState.status.value=VpnStatus()
+                    VpnState.status.value=if(last.phase==VpnPhase.ERROR)last.copy(tunActive=false,proxyOnly=false,uploadRate=0,downloadRate=0)else VpnStatus()
                     runCatching { VpnWidget.update(this@SignetVpnService) }
                 }
             }

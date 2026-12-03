@@ -37,13 +37,14 @@ class TemplateTransportTest {
     @Test fun xhttpAuto()=verify("xhttp-auto")
     @Test fun xhttpStreamUp()=verify("xhttp-stream-up")
     @Test fun xhttpStreamOne()=verify("xhttp-stream-one")
+    @Test fun hysteria2()=verify("hysteria2")
 
     private fun verify(name:String)=runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
         assertNull("VPN consent must be granted by the emulator fixture",VpnService.prepare(context))
         val fixtures=JSONObject(instrumentation.context.assets.open("local-profiles.json").bufferedReader().use{it.readText()})
         val config=fixtures.getJSONObject("profiles").getJSONObject(name)
-        if(name=="masque-h3")config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings").put("address","10.0.2.2")
+        if(name in setOf("masque-h3","hysteria2"))config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings").put("address","10.0.2.2")
         val repository=get<Repository>(Repository::class.java);repository.awaitReady()
         val previousSettings=repository.state.value.settings
         // geosite:google intentionally blocks gstatic; choose an allowed HTTPS health target.
