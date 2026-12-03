@@ -237,6 +237,12 @@ import androidx.compose.ui.semantics.Role
                 "HTTP_ERROR"->"Ответ сайта"
                 "DNS"->"Ошибка DNS"
                 "TLS"->"Ошибка TLS"
+                "CARRIER_TLS"->"TLS сервера"
+                "CARRIER_REALITY"->"Ошибка Reality"
+                "TARGET_CERTIFICATE"->"Сертификат сайта"
+                "TLS_UNCONFIRMED"->"TLS прерван"
+                "NETWORK_BIND"->"Ошибка привязки сети"
+                "PROXY_AUTH"->"Ошибка прокси Ping"
                 "TIMEOUT"->"Таймаут"
                 "FAILED"->"Не измерено"
                 else->null

@@ -40,6 +40,31 @@ class TemplateTransportTest {
     @Test fun xhttpStreamOne()=verify("xhttp-stream-one")
     @Test fun hysteria2()=verify("hysteria2")
 
+    @Test fun pingSeparatesCarrierTlsFromTargetCertificateAcrossWorkers()=runBlocking<Unit> {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
+        val options=com.signet.core.ProbeSettings(mode=com.signet.core.ProbeMode.OUTBOUND,
+            url="https://198.18.0.2:18443/",timeoutMs=12000)
+        val fixtures=JSONObject(instrumentation.context.assets.open("local-profiles.json").bufferedReader().use{it.readText()})
+        val raw=fixtures.getJSONObject("profiles").getJSONObject("raw-tls")
+        val tls=raw.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings").getJSONObject("tlsSettings")
+        val valid=com.signet.core.Profiles.parseJson(raw.toString()).single()
+        tls.put("serverName","incorrect.signet.test")
+        val invalid=com.signet.core.Profiles.parseJson(raw.toString()).single()
+        suspend fun measure(profile:com.signet.core.Server,worker:Int):ProbeMeasurement =
+            Probes.measureDetailed(context,listOf(profile),options,worker=worker).getValue(profile.id)
+        val single=measure(valid,0)
+        assertEquals("Trusted carrier must reach the independently untrusted target", "TARGET_CERTIFICATE",single.status)
+        assertNull(single.delay)
+        coroutineScope {
+            val good=async { measure(valid,1) }
+            val bad=async { measure(invalid,2) }
+            val carrier=bad.await()
+            assertEquals("Wrong carrier SNI must fail before target verification","CARRIER_TLS",carrier.status)
+            assertNull(carrier.delay)
+            assertEquals("TARGET_CERTIFICATE",good.await().status)
+        }
+    }
+
     private fun verify(name:String)=runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
         assertNull("VPN consent must be granted by the emulator fixture",VpnService.prepare(context))

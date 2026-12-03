@@ -39,12 +39,13 @@ object Probes {
         options.validated();require(servers.size in 1..10);require(worker in 0..8)
         require(worker==0||!com.signet.client.BuildConfig.SIGNET_ACCOUNT)
         val settings=com.signet.client.data.SettingsStore(context).load()
-        val array=JSONArray();servers.forEach{server->
-            val profile=RoutingPresets.apply(server,settings.routingPreset)
-            array.put(JSONObject().put("id",profile.id).put("config",profile.config))
-        }
+        // Server latency is measured using the delivered profile. App routing presets
+        // apply to the VPN session, and can send a probe URL direct or alter Auto.
+        val array=JSONArray()
+        servers.forEach { array.put(JSONObject().put("id",it.id).put("config",it.config)) }
         val fallbackDns=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"1.1.1.1"else settings.dns
-        val request=JSONObject().put("servers",array).put("options",options.json()).put("validateOnly",validateOnly).put("bootstrapDns",fallbackDns).toString().toByteArray()
+        val request=JSONObject().put("servers",array).put("options",options.json()).put("validateOnly",validateOnly)
+            .put("bootstrapDns",fallbackDns).put("geoUpdates",settings.geoAutoUpdate).toString().toByteArray()
         require(request.size<=16*1024*1024){"Конфигурация слишком велика для измерения"}
         val pipe=ParcelFileDescriptor.createPipe()
         val writer=CoroutineScope(currentCoroutineContext()).launch(Dispatchers.IO){runCatching{ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use{it.write(request)}}}

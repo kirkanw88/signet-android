@@ -24,6 +24,7 @@ open class ProbeService:Service() {
     private val lock=Mutex()
     private val protector=android.net.VpnService()
     @Volatile private var network:Network?=null
+    private val bindFailed=java.util.concurrent.atomic.AtomicBoolean()
     private var fallbackDns="1.1.1.1"
     private val listener=libXray.DialerController { fd->
         val manager=getSystemService(ConnectivityManager::class.java)
@@ -31,11 +32,13 @@ open class ProbeService:Service() {
         !vpn||protector.protect(fd.toInt())
     }
     private val controller=libXray.DialerController { fd->
-        listener.protectFd(fd)&&runCatching {
+        val bound=listener.protectFd(fd)&&runCatching {
             val physical=network?:throw CoreFailure("NO_NETWORK")
             ParcelFileDescriptor.fromFd(fd.toInt()).use{physical.bindSocket(it.fileDescriptor)}
             true
         }.getOrDefault(false)
+        if(!bound)bindFailed.set(true)
+        bound
     }
     override fun onCreate(){super.onCreate();libXray.LibXray.registerDialerController(controller);libXray.LibXray.registerListenerController(listener)}
     private fun bootstrap(resolve:Boolean=true){
@@ -67,15 +70,13 @@ open class ProbeService:Service() {
         val servers=(0 until array.length()).map { i->val s=array.getJSONObject(i);Profiles.parseJson(s.getString("config")).single().copy(id=s.getString("id")) }
         if(!request.optBoolean("validateOnly"))bootstrap(options.mode!=ProbeMode.HTTPS)
         val out=JSONArray()
-        if(request.optBoolean("validateOnly")) {
-            for(server in servers)out.put(fullProfile(server,options,validateOnly=true))
-        } else if(options.mode==ProbeMode.HTTPS) {
+        if(!request.optBoolean("validateOnly")&&options.mode==ProbeMode.HTTPS) {
             val result=coroutineScope {servers.map{s->async { direct(s,options) }}.awaitAll()}
             result.forEach(out::put)
         } else {
-            // TCP displays carrier handshake latency only after the full HTTPS profile check.
-            // XRAY and OUTBOUND retain end-to-end timing.
-            for(server in servers)out.put(fullProfile(server,options))
+            GeoAssets.acquire(this,request.optBoolean("geoUpdates")).use { assets ->
+                for(server in servers)out.put(fullProfile(server,options,assets.directory,request.optBoolean("validateOnly")))
+            }
         }
         return JSONObject().put("results",out)
     }
@@ -110,14 +111,17 @@ open class ProbeService:Service() {
             JSONObject().put("id",server.id).put("delay",SystemClock.elapsedRealtime()-started).put("status","OK")
         }.getOrElse {JSONObject().put("id",server.id).put("status",ConnectionHealth.category(it))}
     }
-    private suspend fun fullProfile(server:Server,options:ProbeSettings,validateOnly:Boolean=false):JSONObject {
+    private suspend fun fullProfile(server:Server,options:ProbeSettings,assetsDir:File,validateOnly:Boolean=false):JSONObject {
         // Do not include cold process or geo-asset initialization in proxy latency.
         var requestStarted=SystemClock.elapsedRealtime()
         var client:OkHttpClient?=null;var attemptedRun=false;var stage="ASSET_ERROR"
-        var dnsMs=-1L;var tcpMs=-1L;var coreMs=-1L;var tlsMs=-1L;var proxyMs=-1L;var tlsStarted=0L
-        fun result(status:String,delay:Long?=null)=JSONObject().put("id",server.id).put("status",status).put("delay",delay?:JSONObject.NULL).put("stage",stage).put("dnsMs",dnsMs).put("tcpMs",tcpMs).put("coreMs",coreMs).put("tlsMs",tlsMs).put("proxyMs",proxyMs)
+        var dnsMs=-1L;var tcpMs=-1L;var coreMs=-1L;var proxyMs=-1L
+        val tlsStarted=java.util.concurrent.atomic.AtomicLong()
+        val tlsMs=java.util.concurrent.atomic.AtomicLong(-1)
+        val proxyRejected=java.util.concurrent.atomic.AtomicBoolean()
+        var trace:ProbeNativeTrace?=null
+        fun result(status:String,delay:Long?=null)=JSONObject().put("id",server.id).put("status",status).put("delay",delay?:JSONObject.NULL).put("stage",stage).put("dnsMs",dnsMs).put("tcpMs",tcpMs).put("coreMs",coreMs).put("tlsMs",tlsMs.get()).put("proxyMs",proxyMs)
         return try {
-            val assetsDir=GeoAssets.prepare(this)
             // The worker already bootstrapped its physical network and DNS once per batch.
             stage="CONFIG_ERROR"
             val port=NativeCore.call("getFreePorts",JSONObject().put("count",1)).getJSONArray("ports").getInt(0)
@@ -156,14 +160,24 @@ open class ProbeService:Service() {
             stage="CONFIG_ERROR"
             // runXray parses the configuration itself; avoid a second cold core initialization for each ping.
             stage="CORE_ERROR";attemptedRun=true
+            bindFailed.set(false)
+            trace=runCatching { ProbeNativeTrace(scope) }.getOrNull()
+            trace?.configure(config)
             val coreStarted=SystemClock.elapsedRealtime()
             try { NativeCore.call("runXray",JSONObject().put("xrayJson",config.toString())) } finally { coreMs=SystemClock.elapsedRealtime()-coreStarted }
             stage="REQUEST"
             client=OkHttpClient.Builder().proxy(java.net.Proxy(java.net.Proxy.Type.HTTP,InetSocketAddress("127.0.0.1",port)))
-                .proxyAuthenticator { _,response->if(response.request.header("Proxy-Authorization")!=null)null else response.request.newBuilder().header("Proxy-Authorization",Credentials.basic("signet",secret)).build() }
+                .proxyAuthenticator { _,response->
+                    if(response.request.header("Proxy-Authorization")!=null) {
+                        proxyRejected.set(true)
+                        null
+                    } else response.request.newBuilder().header("Proxy-Authorization",Credentials.basic("signet",secret)).build()
+                }
                 .eventListener(object:EventListener(){
-                    override fun secureConnectStart(call:Call){tlsStarted=SystemClock.elapsedRealtime()}
-                    override fun secureConnectEnd(call:Call,handshake:Handshake?){if(tlsStarted!=0L)tlsMs=SystemClock.elapsedRealtime()-tlsStarted}
+                    override fun secureConnectStart(call:Call){tlsStarted.set(SystemClock.elapsedRealtime())}
+                    override fun secureConnectEnd(call:Call,handshake:Handshake?){
+                        if(handshake!=null)tlsMs.set(SystemClock.elapsedRealtime()-tlsStarted.get())
+                    }
                 })
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).callTimeout(options.timeoutMs.toLong(),TimeUnit.MILLISECONDS).build()
             // Via Proxy GET measures the request through the selected full Xray profile.
@@ -182,8 +196,31 @@ open class ProbeService:Service() {
             val delay=tcpDelay?:proxyDelay
             result("OK",delay)
         } catch(e:CancellationException){throw e}
-        catch(e:Exception){if(stage=="REQUEST")proxyMs=SystemClock.elapsedRealtime()-requestStarted;result(if(e is CoreFailure)e.code else if(stage in setOf("REQUEST","TCP_HANDSHAKE","DNS_LOOKUP"))ConnectionHealth.category(e)else stage)}
-        finally {if(attemptedRun)runCatching{NativeCore.call("stopXray")};client?.connectionPool?.evictAll();client?.dispatcher?.executorService?.shutdown()}
+        catch(e:Exception){
+            val status=when {
+                e is CoreFailure -> e.code
+                stage=="REQUEST" -> {
+                    proxyMs=SystemClock.elapsedRealtime()-requestStarted
+                    // Xray writes its diagnostic from another thread. Only failed
+                    // requests can wait for it, without affecting measured latency.
+                    if(trace!=null&&trace.carrierFailure()==null&&tlsMs.get()<0&&!proxyRejected.get())delay(100)
+                    when {
+                        proxyRejected.get() -> "PROXY_AUTH"
+                        bindFailed.get() && tlsMs.get()<0 -> "NETWORK_BIND"
+                        else -> ProbeFailure.request(e,tlsStarted.get()!=0L,tlsMs.get()>=0,trace?.carrierFailure())
+                    }
+                }
+                stage in setOf("TCP_HANDSHAKE","DNS_LOOKUP") -> ConnectionHealth.category(e)
+                else -> stage
+            }
+            result(status)
+        }
+        finally {
+            if(attemptedRun)runCatching{NativeCore.call("stopXray")}
+            trace?.close()
+            client?.connectionPool?.evictAll()
+            client?.dispatcher?.executorService?.shutdown()
+        }
     }
     override fun onDestroy(){scope.cancel();super.onDestroy();android.os.Process.killProcess(android.os.Process.myPid())}
 }
