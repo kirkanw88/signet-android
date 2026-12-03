@@ -1,13 +1,17 @@
 package com.signet.client.vpn
 
-import android.app.Activity
 import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import com.signet.client.MainActivity
+import com.signet.client.data.Repository
+import androidx.lifecycle.lifecycleScope
+import androidx.activity.ComponentActivity
+import kotlinx.coroutines.launch
+import org.koin.java.KoinJavaComponent.get
 
 /** Private entry point for trusted widget PendingIntents; never accept arbitrary profile data. */
-class VpnControlActivity : Activity() {
+class VpnControlActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if(savedInstanceState != null) return
@@ -30,11 +34,14 @@ class VpnControlActivity : Activity() {
             else -> finish()
         }
     }
-    private fun startVpn() {
+    private fun startVpn() = lifecycleScope.launch {
         try {
-            startForegroundService(Intent(this, SignetVpnService::class.java))
+            val state=get<Repository>(Repository::class.java).awaitReady()
+            if(VpnState.status.value.phase !in setOf(VpnPhase.DISCONNECTED,VpnPhase.ERROR))return@launch
+            if(VpnService.prepare(this@VpnControlActivity)!=null)return@launch
+            startForegroundService(Intent(this@VpnControlActivity, SignetVpnService::class.java).apply{if(state.settings.proxyOnly)setAction("START_PROXY")})
         } catch (_: Exception) {
-            startActivity(Intent(this, MainActivity::class.java))
+            startActivity(Intent(this@VpnControlActivity, MainActivity::class.java))
         } finally { finish() }
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
