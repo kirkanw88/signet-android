@@ -69,7 +69,13 @@ class GeoUpdateWorker(context: Context, params: WorkerParameters): CoroutineWork
                 check(digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==expected)
                 File(stage,"$name.sha256").writeText(expected)
             }
-            check(validateGeo(applicationContext,stage)) { "GEO_NATIVE_PARSE" }
+            val repository=org.koin.java.KoinJavaComponent.get<com.signet.client.data.Repository>(com.signet.client.data.Repository::class.java)
+            val state=repository.awaitReady()
+            val requirements=com.signet.core.GeoRequirements.collect(state.servers.asSequence().map {
+                com.signet.core.RoutingPresets.apply(it,state.settings.routingPreset).config
+            })
+            check(validateGeo(applicationContext,stage,requirements)) { "GEO_NATIVE_PARSE" }
+            if(!SettingsStore(applicationContext).load().geoAutoUpdate)return@withContext Result.success()
             // Publish a complete immutable pair; existing core sessions keep their own directory.
             GeoAssets.publish(applicationContext,stage)
             Result.success()
