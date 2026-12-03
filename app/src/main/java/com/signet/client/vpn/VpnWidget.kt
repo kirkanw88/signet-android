@@ -23,8 +23,8 @@ class VpnWidget : AppWidgetProvider() {
             val active = state.tunActive || state.phase in setOf(VpnPhase.CONNECTING, VpnPhase.CONNECTED, VpnPhase.RECONNECTING)
             val views = RemoteViews(context.packageName, R.layout.vpn_widget)
             views.setTextViewText(R.id.widget_status, when(state.phase) {
-                VpnPhase.CONNECTED -> "Подключено"
-                VpnPhase.CONNECTING, VpnPhase.RECONNECTING -> "Подключение…"
+                VpnPhase.CONNECTED -> if(state.proxyOnly) "Прокси подключён" else "VPN подключён"
+                VpnPhase.CONNECTING, VpnPhase.RECONNECTING -> if(state.proxyOnly) "Подключение прокси…" else "Подключение…"
                 VpnPhase.DISCONNECTING -> "Отключение…"
                 VpnPhase.ERROR -> "Ошибка соединения"
                 else -> "Отключено"
