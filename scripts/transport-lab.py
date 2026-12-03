@@ -35,7 +35,12 @@ def cmd(args):return subprocess.run(args,check=True,capture_output=True,**CREATI
 
 def certificates():
     openssl=shutil.which('openssl') or ('C:/Program Files/Git/usr/bin/openssl.exe' if os.name=='nt' else 'openssl')
-    if not (LAB/'server.pem').exists():
+    # Reused local lab certificates expire after two days. Never bypass TLS validation.
+    valid=all((LAB/name).is_file() for name in ('ca.pem','ca.key','server.pem','server.key'))
+    if valid:
+        valid=all(subprocess.run([openssl,'x509','-checkend','3600','-noout','-in',str(LAB/name)],
+            capture_output=True,**CREATION).returncode==0 for name in ('ca.pem','server.pem'))
+    if not valid:
         cmd([openssl,'req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(LAB/'ca.key'),'-out',str(LAB/'ca.pem'),'-days','2','-subj','/CN=Signet Local Test CA','-addext','basicConstraints=critical,CA:TRUE'])
         cmd([openssl,'req','-newkey','rsa:2048','-nodes','-keyout',str(LAB/'server.key'),'-out',str(LAB/'server.csr'),'-subj','/CN=localhost'])
         (LAB/'server.ext').write_text('subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1,IP:198.18.0.2,IP:fd17:ffff::2\nextendedKeyUsage=serverAuth\n')
@@ -118,9 +123,11 @@ def generate(root,binary):
     decryption=re.findall(r'"decryption": "([^"\n]+)"',material)[0]
     encryption=re.findall(r'"encryption": "([^"\n]+)"',material)[0]
     inbound=[vless_server(10888,{'network':'tcp','security':'none'})]
-    reality={'dest':'www.microsoft.com:443','serverNames':['www.microsoft.com'],'privateKey':PRIVATE,'shortIds':['0123456789abcdef']}
+    reality={'dest':'www.microsoft.com:443','serverNames':['www.microsoft.com'],'privateKey':PRIVATE,'shortIds':['','0123456789abcdef']}
     inbound+=[vless_server(10889,{'network':'tcp','security':'reality','realitySettings':reality},True),vless_server(10890,{'network':'xhttp','security':'reality','realitySettings':reality,'xhttpSettings':{'path':'/signet-local'}}),vless_server(10894,xdrive())]
     inbound[-1]["settings"]["decryption"]=decryption
+    inbound.append(vless_server(10895,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')}))
+    inbound.append(vless_server(10896,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')},True))
     for port,alpn in ((10891,'h2'),(10892,'h3')):
         inbound.append({'listen':'127.0.0.1','port':port,'protocol':'masque','settings':{'users':[{'email':'lab@example.invalid','pass':'lab-password'}],'address':['10.17.0.1/24','fd17:abcd::1/64'],'mtu':1400},'streamSettings':{'network':'masque','security':'tls','tlsSettings':tls(root,True,alpn),'masqueSettings':{'path':'/signet'}}})
     redirects=[('198.18.0.1/32','127.0.0.1:18480'),('198.18.0.2/32','127.0.0.1:18443'),('198.18.0.3/32','127.0.0.1:18553')]
@@ -133,6 +140,16 @@ def generate(root,binary):
     r={'serverName':'www.microsoft.com','fingerprint':'chrome','publicKey':PUBLIC,'shortId':'0123456789abcdef'}
     profiles['reality']=vless_client(10889,{'network':'tcp','security':'reality','realitySettings':r});profiles['reality']['settings']['vnext'][0]['users'][0]['flow']='xtls-rprx-vision'
     profiles['xhttp']=vless_client(10890,{'network':'xhttp','security':'reality','realitySettings':r,'xhttpSettings':{'path':'/signet-local','mode':'packet-up'}})
+    profiles['raw-tls']=vless_client(10895,{'network':'raw','security':'tls','tlsSettings':tls(root,False,'http/1.1')})
+    profiles['tls-vision']=json.loads(json.dumps(profiles['raw-tls']))
+    profiles['tls-vision']['settings']['vnext'][0]['port']=10896
+    profiles['tls-vision']['settings']['vnext'][0]['users'][0]['flow']='xtls-rprx-vision'
+    profiles['tls-vision']['streamSettings']['tlsSettings']['fingerprint']='chrome'
+    profiles['reality-empty-sid']=json.loads(json.dumps(profiles['reality']))
+    profiles['reality-empty-sid']['streamSettings']['realitySettings']['shortId']=''
+    for mode in ('auto','stream-up','stream-one'):
+        profiles['xhttp-'+mode]=json.loads(json.dumps(profiles['xhttp']))
+        profiles['xhttp-'+mode]['streamSettings']['xhttpSettings']['mode']=mode
     profiles['xdrive']=vless_client(10894,xdrive())
     profiles['xdrive']['settings']['vnext'][0]['users'][0]['encryption']=encryption
     profiles['xdrive']['mux']={'enabled':True,'concurrency':8,'xudpConcurrency':8,'xudpProxyUDP443':'reject'}
@@ -246,7 +263,7 @@ def host_tests(binary,configs):
         finally:
             if process:process.terminate();process.wait(timeout=10)
         results.append(row);print(json.dumps(row),flush=True)
-    out=ROOT/'tests/evidence/0.2.0';out.mkdir(parents=True,exist_ok=True)
+    out=ROOT/'tests/evidence/transport-host';out.mkdir(parents=True,exist_ok=True)
     (out/'transport-host.json').write_text(json.dumps({'core':'26.11.9','scope':'Host loopback core, not Android TUN/physical device','cases':results},indent=2)+'\n')
     return all(r['result']=='PASS' for r in results)
 

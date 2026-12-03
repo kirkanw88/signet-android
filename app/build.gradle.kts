@@ -78,7 +78,7 @@ android {
     buildTypes { release {
         isMinifyEnabled = true; isShrinkResources = true
         // Installable development release. Production signing is injected outside the repository.
-        signingConfig = signingConfigs.getByName("debug")
+        signingConfig = buildTypes.getByName("debug").signingConfig
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     } }
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a", "x86_64"); isUniversalApk = true } }

@@ -3,7 +3,9 @@ import argparse, hashlib, json, os, pathlib, re, shutil, struct, subprocess, zip
 root=pathlib.Path(__file__).resolve().parents[1]
 sdk=pathlib.Path(os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT','C:/Android/Sdk')))
 build=sdk/'build-tools/36.0.0'
-parser=argparse.ArgumentParser();parser.add_argument('--edition',choices=('signet','external','all'),default='all');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--edition',choices=('signet','external','all'),default='all')
+parser.add_argument('--certificate-sha256',default=os.environ.get('SIGNET_EXPECTED_CERT_SHA256'))
+args=parser.parse_args()
 editions=('signet','external') if args.edition=='all' else (args.edition,)
 metadata={edition:__import__('json').loads((root/f'app/build/outputs/apk/{edition}/release/output-metadata.json').read_text())['elements'][0] for edition in editions}
 version=max(item['versionName'] for item in metadata.values())
@@ -23,12 +25,13 @@ for edition in editions:
     version=metadata[edition]['versionName']
     code=str(metadata[edition]['versionCode'])
     package='com.signet.client'+('.external' if edition=='external' else '')
-    for abi in ('arm64-v8a','armeabi-v7a','x86_64'):
+    for abi in ('arm64-v8a','armeabi-v7a','x86_64','universal'):
         path=root/f'app/build/outputs/apk/{edition}/release/app-{edition}-{abi}-release.apk'
         signature=run('apksigner','verify','--verbose',path)
         assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in signature
         certificate=re.search(r'Signer #1 certificate SHA-256 digest: ([a-f0-9]+)',run('apksigner','verify','--print-certs',path)).group(1)
         certificates.add(certificate)
+        if args.certificate_sha256:assert certificate==args.certificate_sha256.lower(), 'Signing identity changed'
         run('zipalign','-c','-P','16','4',path)
         badging=run('aapt','dump','badging',path)
         assert f"package: name='{package}'" in badging
@@ -44,12 +47,13 @@ for edition in editions:
             for marker in (b'https://signet-cab.com',b'/api/mobile/v1',b'/support/messages'):
                 assert (marker in dex)==(edition=='signet'), (edition,marker)
             native=[n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so')]
-            assert native and all(n.split('/')[1]==abi for n in native)
+            expected_abis={'arm64-v8a','armeabi-v7a','x86_64'} if abi=='universal' else {abi}
+            assert native and {n.split('/')[1] for n in native}==expected_abis
             alignments=[]
             for name in native:
                 data=archive.read(name);assert data[:4]==b'\x7fELF'
                 wide=data[4]==2;order='<' if data[5]==1 else '>'
-                assert struct.unpack_from(order+'H',data,18)[0]=={'arm64-v8a':183,'armeabi-v7a':40,'x86_64':62}[abi]
+                assert struct.unpack_from(order+'H',data,18)[0]=={'arm64-v8a':183,'armeabi-v7a':40,'x86_64':62}[name.split('/')[1]]
                 offset=struct.unpack_from(order+('Q' if wide else 'I'),data,32 if wide else 28)[0]
                 size,count=struct.unpack_from(order+'HH',data,54 if wide else 42)
                 for i in range(count):

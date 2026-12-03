@@ -31,6 +31,12 @@ class TemplateTransportTest {
     @Test fun remnawaveAutoBalancer()=verify("remnawave-auto")
     @Test fun remnawaveSplitRules()=verify("remnawave-split")
     @Test fun remnawaveDefaultRenderedTemplate()=verify("remnawave-default")
+    @Test fun rawTls()=verify("raw-tls")
+    @Test fun tlsVision()=verify("tls-vision")
+    @Test fun realityWithEmptyShortId()=verify("reality-empty-sid")
+    @Test fun xhttpAuto()=verify("xhttp-auto")
+    @Test fun xhttpStreamUp()=verify("xhttp-stream-up")
+    @Test fun xhttpStreamOne()=verify("xhttp-stream-one")
 
     private fun verify(name:String)=runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
@@ -52,6 +58,26 @@ class TemplateTransportTest {
             val status=withTimeout(55_000){VpnState.status.first{it.phase==VpnPhase.CONNECTED||it.phase==VpnPhase.ERROR}}
             assertEquals("$name: ${status.error}",VpnPhase.CONNECTED,status.phase)
             assertTrue(http("allowed.signet.test").contains("signet-local-lab"))
+            if(name=="remnawave-auto") {
+                // Exercise command cancellation while an earlier native session is being replaced.
+                val before=VpnState.status.value.since
+                repeat(3) {
+                    context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("SWITCH_SERVER"))
+                    delay(80)
+                }
+                val reconnected=withTimeout(70_000) { VpnState.status.first {
+                    (it.phase==VpnPhase.CONNECTED&&it.since>before)||it.phase==VpnPhase.ERROR
+                } }
+                assertEquals("Repeated reconnect failed",VpnPhase.CONNECTED,reconnected.phase)
+                assertTrue("Traffic after repeated reconnect",http("allowed.signet.test").contains("signet-local-lab"))
+                fun shell(command:String)=ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                try {
+                    shell("input keyevent 223");delay(1200)
+                    shell("input keyevent 224");shell("wm dismiss-keyguard");delay(1800)
+                    assertTrue("Traffic after screen-off/unlock",http("allowed.signet.test").contains("signet-local-lab"))
+                    assertEquals("Auto policy changed during recovery",original,repository.state.value.server!!.config)
+                } finally {shell("input keyevent 224");shell("wm dismiss-keyguard")}
+            }
             // HTTPS through an address reachable only via the fixture's VPN routing.
             val certificates=fixtures.getJSONArray("ca");val pem=(0 until certificates.length()).joinToString("\n"){certificates.getString(it)}
             val ca=CertificateFactory.getInstance("X.509").generateCertificate(pem.byteInputStream())

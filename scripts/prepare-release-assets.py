@@ -26,7 +26,8 @@ for element in elements:
     assert pathlib.Path(filename).name == filename
     target = destination / f'signet-external-{version}-{abi}.apk'
     shutil.copyfile(source / filename, target)
-    digest = hashlib.file_digest(target.open('rb'), 'sha256').hexdigest()
+    with target.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
     rows.append(dict(file=target.name, abi=abi, sha256=digest, bytes=target.stat().st_size))
 assert {r['abi'] for r in rows} == {'arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal'}
 (destination / 'SHA256SUMS.txt').write_text(''.join(f"{r['sha256']}  {r['file']}\n" for r in rows))
