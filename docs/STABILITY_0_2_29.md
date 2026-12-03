@@ -18,6 +18,10 @@ an untested Rust engine is introduced.
 
 ## Findings and scope
 
+This section records findings at the baseline, before implementation. Completed
+changes and their actual checks are recorded in RELEASE_0_2_29.md and
+TEST_REPORT.md; the VPN process migration remains incomplete.
+
 - CI artifact names were hardcoded to 0.2.24 despite Gradle building 0.2.26.
   Packaging now derives name, code, package and ABI from actual output metadata,
   includes the universal APK, and generates checksums. No release is published.
