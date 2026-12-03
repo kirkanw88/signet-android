@@ -72,6 +72,16 @@ class TemplateTransportTest {
                 } }
                 assertEquals("Repeated reconnect failed",VpnPhase.CONNECTED,reconnected.phase)
                 assertTrue("Traffic after repeated reconnect",http("allowed.signet.test").contains("signet-local-lab"))
+                val beforeStopStart=VpnState.status.value.since
+                context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+                context.startForegroundService(Intent(context,SignetVpnService::class.java))
+                val restarted=withTimeout(70_000){VpnState.status.first{
+                    (it.phase==VpnPhase.CONNECTED&&it.since>beforeStopStart)||it.phase==VpnPhase.ERROR
+                }}
+                assertEquals("Rapid STOP/START failed",VpnPhase.CONNECTED,restarted.phase)
+                delay(3500)
+                assertTrue("Stale STOP closed the new session",NativeCore.call("getXrayState").optBoolean("running"))
+                assertTrue("Traffic after rapid STOP/START",http("allowed.signet.test").contains("signet-local-lab"))
                 fun shell(command:String)=ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
                 try {
                     shell("input keyevent 223");delay(1200)

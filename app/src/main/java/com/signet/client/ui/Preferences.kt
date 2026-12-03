@@ -155,7 +155,7 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
                 if(android.os.Build.VERSION.SDK_INT>=29) SettingsCard {
                     SettingsHeading("Режим подключения")
-                    val editable=vpn.phase==VpnPhase.DISCONNECTED
+                    val editable=vpn.phase in setOf(VpnPhase.DISCONNECTED,VpnPhase.ERROR)&&!vpn.tunActive&&proxyAccess==null
                     Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         FilterChip(!s.proxyOnly,{model.save(s.copy(proxyOnly=false))},label={Text("VPN")},enabled=editable)
                         FilterChip(s.proxyOnly,{model.save(s.copy(proxyOnly=true,connectOnBoot=false))},label={Text("Proxy Only")},enabled=editable)

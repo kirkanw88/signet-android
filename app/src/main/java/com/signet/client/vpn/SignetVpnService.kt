@@ -60,6 +60,9 @@ class SignetVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var monitor: Job? = null
     private var connectJob: Job? = null
+    private val commandGeneration=java.util.concurrent.atomic.AtomicLong()
+    private var runningGeneration=0L
+    private var latestStartId=0
     @Volatile private var requested = false
     private var retryCount = 0
     @Volatile private var permanentFailure = false
@@ -100,14 +103,16 @@ class SignetVpnService : VpnService() {
             delay(1200)
             while (recoveryEvents.tryReceive().isSuccess) { /* coalesce */ }
             val unlock = unlockPending.getAndSet(false)
+            val generation=commandGeneration.get()
             val recover = mutex.withLock {
-                if (!requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
+                if (generation!=commandGeneration.get() || !requested || permanentFailure || !repository.state.value.settings.reconnect) return@withLock false
                 val physical = physicalNetwork()
                 if(physical==null) {
                     // Keep the existing TUN as a leak guard, but do not claim connectivity
                     // or spend the retry budget while airplane mode has removed every link.
                     networkJob?.cancel();networkJob=null
                     stopCore(closeTun=false)
+                    if(generation!=commandGeneration.get()||!requested)return@withLock false
                     attemptedNetwork=null;attemptedLink=null
                     VpnState.status.update { it.copy(phase=VpnPhase.RECONNECTING,error=null,tunActive=tun!=null,uploadRate=0,downloadRate=0) }
                     notification("Ожидание сети…")
@@ -127,12 +132,12 @@ class SignetVpnService : VpnService() {
                     }
                 }
             }
-            if (recover && requested && !permanentFailure && repository.state.value.settings.reconnect) {
+            if (recover && generation==commandGeneration.get() && requested && !permanentFailure && repository.state.value.settings.reconnect) {
                 // Existing retries can finish first; do not cancel a job inside reconnect().
                 if (networkJob?.isActive == true && VpnState.status.value.phase != VpnPhase.CONNECTED) continue
                 retryCount = 0
                 ConnectionLog.add("VPN", "RECOVERY_EVENT", if (unlock) "UNLOCK" else "NETWORK")
-                reconnect()
+                reconnect(generation)
             }
         }
     }
@@ -150,27 +155,31 @@ class SignetVpnService : VpnService() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId=startId
+        if(intent?.action=="SWITCH_SERVER" && !requested) {stopSelf(startId);return START_NOT_STICKY}
+        val generation=commandGeneration.incrementAndGet()
         if (intent?.action == "STOP") {
             ConnectionLog.add("VPN","STOP_REQUESTED")
             requested = false; connectJob?.cancel(); networkJob?.cancel()
             VpnState.status.update { it.copy(phase=VpnPhase.DISCONNECTING) }
             scope.launch { mutex.withLock {
+                if(generation!=commandGeneration.get())return@withLock
                 stopCore()
                 if(!requested) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId) }
             } }
             return START_NOT_STICKY
         }
-        if(intent?.action=="SWITCH_SERVER" && !requested) return START_NOT_STICKY
         if(intent?.action!="SWITCH_SERVER") explicitProxyRequest = intent?.action == "START_PROXY"
         notification("Подключение…")
         requested = true; retryCount = 0; permanentFailure = false
         connectJob?.cancel(); networkJob?.cancel()
-        connectJob = scope.launch { repository.awaitReady(); reconnect() }
+        connectJob = scope.launch { repository.awaitReady(); reconnect(generation) }
         // Never restart a proxy session as a VPN after process death.
         return if(explicitProxyRequest) START_NOT_STICKY else START_STICKY
     }
-    private suspend fun reconnect() = mutex.withLock {
-        if (!requested || permanentFailure) return@withLock
+    private suspend fun reconnect(generation:Long=commandGeneration.get()) = mutex.withLock {
+        if (generation!=commandGeneration.get() || !requested || permanentFailure) return@withLock
+        runningGeneration=generation
         sessionOwner?.takeIf { it!==this }?.stopCore()
         sessionOwner=this
         val current = VpnState.status.value
@@ -178,6 +187,8 @@ class SignetVpnService : VpnService() {
         VpnState.status.value = VpnStatus(if(recovering) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
         stopCore(closeTun=false)
+        currentCoroutineContext().ensureActive()
+        if(generation!=commandGeneration.get()||!requested)return@withLock
         val saved = repository.state.value.server
         ConnectionLog.add("VPN","CONNECT_REQUESTED")
         if (saved == null) { fail("Добавьте подписку и выберите сервер"); return@withLock }
@@ -188,6 +199,11 @@ class SignetVpnService : VpnService() {
         var startupStage="настройка TUN"
         try {
             val settings = repository.state.value.settings
+            if(explicitProxyRequest!=settings.proxyOnly) {
+                permanentFailure=true
+                fail("Режим подключения изменён. Подключитесь повторно из приложения.")
+                return@withLock
+            }
             selected=com.signet.core.RoutingPresets.apply(selected,settings.routingPreset)
             val useProxy=explicitProxyRequest && settings.proxyOnly && Build.VERSION.SDK_INT>=29 && !isAlwaysOn && !isLockdownEnabled
             if(explicitProxyRequest && !useProxy) { permanentFailure=true; fail("Proxy Only недоступен при Always-on VPN или ограничениях Android"); return@withLock }
@@ -247,10 +263,14 @@ class SignetVpnService : VpnService() {
             }
             metricsPort = engine.freeMetricsPort()
             val previousTun=tun
+            currentCoroutineContext().ensureActive()
+            if(generation!=commandGeneration.get()||!requested){stopCore(closeTun=false);return@withLock}
             tun = builder.establish() ?: error("Разрешение VPN отозвано")
             ConnectionLog.add("VPN","TUN_ESTABLISHED")
             runCatching { previousTun?.close() }
             startupStage="запуск ядра"
+            currentCoroutineContext().ensureActive()
+            if(generation!=commandGeneration.get()||!requested){stopCore(closeTun=false);return@withLock}
             engine.start(EngineSession(this, physical, dns, selected, tun!!.fd, assetDir, settings.dns, metricsPort))
             ConnectionLog.add("DNS","XRAY_BRIDGE_READY")
             ConnectionLog.add("CORE","STARTED")
@@ -269,6 +289,9 @@ class SignetVpnService : VpnService() {
             monitor = scope.launch { watch(selected) }
         } catch (e: CancellationException) { stopCore(closeTun=false); throw e }
         catch (e: Exception) {
+            if(generation!=commandGeneration.get()||!currentCoroutineContext().isActive) {
+                stopCore(closeTun=false);currentCoroutineContext().ensureActive();return@withLock
+            }
             ConnectionLog.add("VPN","CONNECT_FAILED",ConnectionHealth.category(e))
             ConnectionLog.elapsed("VPN","FAILED_DURATION",connectionStarted)
             if(e is CoreFailure && (e.code.endsWith("_UNSUPPORTED") || e.code.endsWith("_INVALID_CONFIG") || e.code in setOf("RUST_INVALID_PROFILE","RUST_UNRENDERED_TEMPLATE","RUST_SDK_LINKAGE","RUST_CREATE_INVALID_CONFIG","RUST_START_INVALID_CONFIG"))) {
@@ -342,11 +365,13 @@ class SignetVpnService : VpnService() {
         }.firstOrNull()
     }
     private fun fail(message: String) {
+        if(!requested||runningGeneration!=commandGeneration.get())return
         VpnState.status.value = VpnStatus(VpnPhase.ERROR, error = message,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         notification(message)
         if(requested && !permanentFailure && repository.state.value.settings.reconnect && retryCount<3) {
             retryCount++;networkJob?.cancel()
-            networkJob=scope.launch { delay(2_000L shl (retryCount-1));if(requested)reconnect() }
+            val generation=runningGeneration
+            networkJob=scope.launch { delay(2_000L shl (retryCount-1));if(requested)reconnect(generation) }
         }
         if (!repository.state.value.settings.reconnect) { requested = false;if(tun==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()} }
     }
@@ -364,7 +389,13 @@ class SignetVpnService : VpnService() {
         runCatching { geoLease?.close() };geoLease=null
         if(closeTun){runCatching { tun?.close() }; tun = null}
     }
-    override fun onRevoke() { requested = false; connectJob?.cancel(); networkJob?.cancel(); scope.launch { mutex.withLock { stopCore(); VpnState.status.value = VpnStatus() }; stopSelf() } }
+    override fun onRevoke() {
+        val generation=commandGeneration.incrementAndGet();val revokedStartId=latestStartId
+        requested=false;connectJob?.cancel();networkJob?.cancel()
+        scope.launch { mutex.withLock {
+            if(generation==commandGeneration.get()) {stopCore();VpnState.status.value=VpnStatus();stopSelf(revokedStartId)}
+        } }
+    }
     override fun onDestroy() {
         requested = false; recoveryEvents.close(); scope.cancel(); runCatching { unregisterReceiver(unlockReceiver) }; runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
         // Do not race native startup/HTTPS from the main thread or block it with runBlocking.

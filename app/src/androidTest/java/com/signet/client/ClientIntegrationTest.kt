@@ -170,6 +170,21 @@ class ClientIntegrationTest {
                 delay(500)
                 assertEquals("Service teardown hid the error",VpnPhase.ERROR,VpnState.status.value.phase)
             }
+            // Stale explicit commands must never silently change the selected mode.
+            for(proxySetting in listOf(false,true)) {
+                context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+                withTimeout(15_000){VpnState.status.first{it.phase==VpnPhase.DISCONNECTED}}
+                repository.settings(repository.state.value.settings.copy(proxyOnly=proxySetting))
+                context.startForegroundService(Intent(context,SignetVpnService::class.java).apply {
+                    if(!proxySetting)action="START_PROXY"
+                })
+                withTimeout(20_000){VpnState.status.first{it.phase==VpnPhase.ERROR}}
+                assertFalse("Mode mismatch created a TUN",VpnState.status.value.tunActive)
+                assertNull("Mode mismatch exposed a proxy",VpnState.proxyAccess.value)
+                assertFalse("Mode mismatch started the native core",NativeCore.call("getXrayState").optBoolean("running"))
+            }
+            context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+            withTimeout(15_000){VpnState.status.first{it.phase==VpnPhase.DISCONNECTED}}
             context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("START_PROXY"))
             withTimeout(40_000){VpnState.status.first{it.phase==VpnPhase.CONNECTED}}
             assertTrue("Proxy credentials must rotate after restart",requireNotNull(VpnState.proxyAccess.value).password!=access.password)
