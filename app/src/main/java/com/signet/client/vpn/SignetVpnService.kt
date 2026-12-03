@@ -38,7 +38,13 @@ internal fun recoveryDecision(phase: VpnPhase, networkChanged: Boolean, unlocked
     else -> RecoveryDecision.NONE
 }
 data class VpnStatus(val phase: VpnPhase = VpnPhase.DISCONNECTED, val serverId: String? = null, val since: Long = 0, val uploaded: Long = 0, val downloaded: Long = 0, val error: String? = null,val tunActive:Boolean=false,val uploadRate:Long=0,val downloadRate:Long=0,val proxyOnly:Boolean=false)
-object VpnState { val status = MutableStateFlow(VpnStatus()) }
+internal class ProxyAccess(val port:Int,val username:String,val password:String) {
+    override fun toString()="ProxyAccess(port=$port)"
+}
+object VpnState {
+    val status = MutableStateFlow(VpnStatus())
+    internal val proxyAccess = MutableStateFlow<ProxyAccess?>(null)
+}
 
 class SignetVpnService : VpnService() {
     private val repository: Repository by inject()
@@ -179,6 +185,7 @@ class SignetVpnService : VpnService() {
                 check(localProxy.healthy(settings.connectionCheckUrl))
                 currentCoroutineContext().ensureActive()
                 if(!requested){stopCore();return@withLock}
+                VpnState.proxyAccess.value=ProxyAccess(settings.proxyPort,"signet",proxyPassword)
                 VpnState.status.value=VpnStatus(VpnPhase.CONNECTED,selected.id,SystemClock.elapsedRealtime(),proxyOnly=true)
                 repository.success(selected.id)
                 notification("Proxy Only · 127.0.0.1:"+settings.proxyPort)
@@ -312,6 +319,7 @@ class SignetVpnService : VpnService() {
     }
     private fun stopCore(closeTun:Boolean=true) {
         monitor?.cancel(); monitor = null
+        VpnState.proxyAccess.value=null
         if(proxySession){runCatching { localProxy.stop() };proxySession=false}else runCatching { engine.stop(this) }
         if(closeTun){runCatching { tun?.close() }; tun = null}
     }
