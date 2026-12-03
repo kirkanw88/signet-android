@@ -223,7 +223,7 @@ jobs:
           git worktree add --detach "$baseline" 5ad617474228778ede33d823b3422ccdf9656993
           mkdir -p "$baseline/app/libs" "$baseline/app/src/main/assets"
           cp app/libs/libXray.aar "$baseline/app/libs/"
-          cp app/src/main/assets/{geoip.dat,geosite.dat,native-source.json} "$baseline/app/src/main/assets/"
+          cp app/src/main/assets/{geoip.dat,geosite.dat} "$baseline/app/src/main/assets/"
           (cd "$baseline" && chmod +x gradlew && bash scripts/ci-gradle.sh --max-workers=1 :app:assembleExternalDebug)
           cp "$baseline/app/build/outputs/apk/external/debug/app-external-x86_64-debug.apk" .gradle/upgrade-baseline.apk
           git worktree remove --force "$baseline"

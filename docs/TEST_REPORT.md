@@ -13,11 +13,12 @@ Universal: code 290000, package `com.signet.client.external`; Signet: 0.2.6/code
 | Исходная точка | HEAD совпал с 5ad617474228778ede33d823b3422ccdf9656993; более поздние изменения не затёрты |
 | Исходный CI | [#227](https://github.com/kirkanw88/signet-android/actions/runs/47052144070): Build + Runtime PASS |
 | CI первых исправлений | [#228](https://github.com/kirkanw88/signet-android/actions/runs/47057132000): Build + Runtime PASS; это промежуточный код 0dc5d3c, не доказательство новых функций |
-| Локальные JVM до последней правки восстановления | Core 110, Signet 23, Universal 37: failures/errors/skipped 0 |
-| Lint и сборки на промежуточном коде | Debug обеих редакций, AndroidTest APK, оба Lint и оба Release PASS; после последующих исправлений требуется итоговая пересборка |
+| Итоговые локальные JVM | Core 110, Signet 24, Universal 38: 172 tests, failures/errors/skipped 0 |
+| Итоговые Lint / Debug | Debug обеих редакций, AndroidTest APK и оба Lint PASS; 147 задач выполнены заново в отдельном Gradle home |
+| Итоговые Release | Universal PASS; Signet и полная проверка подписей/ABI выполняются последовательно |
 | Локальный транспортный стенд | 16/16 PASS: VLESS, RAW/TLS, TLS/Vision, Reality/Vision, пустой shortId, XHTTP packet-up/auto/stream-up/stream-one, Hysteria2, XDrive, MASQUE H2/H3, три Remnawave-шаблона. Настоящие TCP/HTTPS/UDP DNS, отклонение неверного TLS-имени; [JSON](../tests/evidence/transport-host/transport-host.json) |
 | Текущий Runtime | Ожидается текущий CI; старые зелёные прогоны не засчитываются новым Android-тестам |
-| Пустой Gradle cache | Начат с нового `.gradle/clean-029-final-home`, strict, `--rerun-tasks`. Разрешение зависимостей и компиляция основных модулей прошли; AndroidTest попал на изменение исходников во время сборки. Выполняется последовательный повтор |
+| Пустой Gradle cache | PASS в отдельном `.gradle/clean-029-final-home`: strict, `--rerun-tasks`, 147/147 executed, 10m36s. Home создан пустым, исходный рабочий cache не копировался; после исправления рассинхронизации классов проверка повторена последовательно с уже загруженными в этом home проверенными зависимостями |
 | Локальный Android | AVD API 36 не загрузился; локальных runtime PASS не заявляется |
 | Android 8–15 и реальные arm ABI | NOT RUN; упаковка ABI не означает исполнение на устройстве |
 | Энергопотребление | NOT MEASURED; физического телефона нет |
@@ -42,6 +43,10 @@ Build [#232](https://github.com/kirkanw88/signet-android/actions/runs/4706333506
 зафиксировал HTTP 429. Ошибки checksum в этом логе нет. Восстановление кэша
 дополнено предыдущим ключом той же платформы/задачи; все восстановленные байты
 по-прежнему проверяются текущими строгими метаданными перед использованием.
+Runtime #233 скомпилировал новые APK, но остановился до Android-тестов на
+ошибочном пути подготовки baseline: native-source.json создаётся в корневом
+assets, а не app/src/main/assets. Baseline использует AAR и два Geo-файла;
+лишний путь удалён из команды копирования. Это ошибка стенда, не PASS runtime.
 Первая попытка отдельного cold-cache прогона была остановлена при нехватке RAM
 на Windows-хосте с 8 GiB; это не ошибка контрольной суммы и не PASS проверки.
 
