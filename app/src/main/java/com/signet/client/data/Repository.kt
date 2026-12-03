@@ -30,6 +30,15 @@ class Repository(private val context: Context, private val vault: Vault, private
     private var installId = UUID.randomUUID().toString()
     // Small cache separate from the encrypted subscription vault, with no raw profile or URL.
     private val probeCache = context.getSharedPreferences("probe_cache_v1", Context.MODE_PRIVATE)
+    private val probeFingerprints = java.util.concurrent.ConcurrentHashMap<String,String>()
+    private var probeSave: Job? = null
+    fun probeFingerprint(server:Server, settings:Settings=state.value.settings):String =
+        com.signet.client.vpn.ProbeFreshness.fingerprint(server.config,
+            settings.probes.json().toString()+"|"+settings.dns+"|"+settings.preferRustCore,
+            com.signet.client.vpn.NetworkIdentity.current(context))
+    fun freshProbe(server:Server, now:Long):Boolean =
+        com.signet.client.vpn.ProbeFreshness.isFresh(server.checkedAt,now,server.available==true&&server.latencyMs!=null,
+            probeFingerprints[server.id]==probeFingerprint(server))
     private fun probeKey(server:Server):String {
         val hash=java.security.MessageDigest.getInstance("SHA-256")
         return hash.digest((server.id+"\u0000"+server.config).toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -41,15 +50,18 @@ class Repository(private val context: Context, private val vault: Vault, private
             val latency=entry.getLong("latency")
             val mode=settings.probes.mode.name
             if(latency<0 || !com.signet.client.vpn.ProbeFreshness.isFresh(checked,System.currentTimeMillis(),true,entry.getString("mode")==mode) ||
-                entry.optString("options")!=settings.probes.json().toString()) server
-            else server.copy(latencyMs=latency,available=true,checkedAt=checked,probeMode=mode,probeMessage="OK")
+                entry.optString("fingerprint")!=probeFingerprint(server,settings)) server
+            else {
+                probeFingerprints[server.id]=entry.getString("fingerprint")
+                server.copy(latencyMs=latency,available=true,checkedAt=checked,probeMode=mode,probeMessage="OK")
+            }
         }.getOrDefault(server)
     }
     private fun saveProbeCache(next:AppState) {
         val now=System.currentTimeMillis()
         val editor=probeCache.edit().clear()
-        next.servers.filter { it.latencyMs!=null && com.signet.client.vpn.ProbeFreshness.isFresh(it.checkedAt,now,it.available==true,it.probeMode==next.settings.probes.mode.name) }.take(500).forEach {
-            editor.putString(probeKey(it),JSONObject().put("checked",it.checkedAt).put("latency",it.latencyMs).put("mode",it.probeMode).put("options",next.settings.probes.json().toString()).toString())
+        next.servers.filter { freshProbe(it,now) }.take(500).forEach {
+            editor.putString(probeKey(it),JSONObject().put("checked",it.checkedAt).put("latency",it.latencyMs).put("mode",it.probeMode).put("fingerprint",probeFingerprints[it.id]).toString())
         }
         editor.apply()
     }
@@ -122,7 +134,11 @@ class Repository(private val context: Context, private val vault: Vault, private
     suspend fun restore(id: String) = updateServers { if(it.id==id) it.copy(config=it.originalConfig) else it }
     private suspend fun updateServers(persistent: Boolean = true, f: (Server) -> Server) = mutex.withLock {
         val next=state.value.copy(subscriptions=state.value.subscriptions.map{sub->sub.copy(servers=sub.servers.map(f))})
-        if(persistent)commit(next)else { _state.value=next; saveProbeCache(next) }
+        if(persistent)commit(next)else {
+            _state.value=next
+            // Hundreds of measurements share one bounded disk write, not one full cache rewrite per row.
+            if(probeSave?.isActive!=true)probeSave=scope.launch { delay(500);mutex.withLock { saveProbeCache(state.value) } }
+        }
     }
     suspend fun toggleSubscription(id:String)=mutex.withLock {
         val current=state.value
@@ -245,5 +261,14 @@ class Repository(private val context: Context, private val vault: Vault, private
         finally { _state.update { it.copy(busy = false) } }
     } }
     suspend fun refreshAll(onlyDue:Boolean=false) { awaitReady(); state.value.subscriptions.filter { it.url != null && (!onlyDue || if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)System.currentTimeMillis()-it.updated>=it.metadata.updateHours*3_600_000L else UniversalDefaults.subscriptionDue(it.updated,System.currentTimeMillis())) }.forEach { import(it.url!!, it.id) } }
-    suspend fun measurement(id: String, delay: Long?,mode:String="OUTBOUND",status:String?=null) = updateServers(persistent = false) { if (it.id == id) it.copy(latencyMs = delay, available = if(status in setOf("UNSUPPORTED","CONSENT_REQUIRED")||(!com.signet.client.BuildConfig.SIGNET_ACCOUNT&&status in setOf("NO_NETWORK","SERVICE_ERROR","PROBE_ERROR","DNS","TLS","IO","FAILED","CONFIG_ERROR","CORE_ERROR","CORE_BUSY","ASSET_ERROR","DNS_SETUP_ERROR","HTTP_ERROR")))null else delay != null, checkedAt = System.currentTimeMillis(),probeMode=mode,probeMessage=status) else it }
+    suspend fun measurement(id: String, delay: Long?,mode:String="OUTBOUND",status:String?=null,fingerprint:String?=null) {
+        updateServers(persistent = false) {
+            if(it.id!=id)it else {
+                probeFingerprints[id]=fingerprint?:probeFingerprint(it)
+                it.copy(latencyMs=delay, available=if(status in setOf("UNSUPPORTED","CONSENT_REQUIRED")||
+                    (!com.signet.client.BuildConfig.SIGNET_ACCOUNT&&status in setOf("NO_NETWORK","SERVICE_ERROR","PROBE_ERROR","DNS","TLS","IO","FAILED","CONFIG_ERROR","CORE_ERROR","CORE_BUSY","ASSET_ERROR","DNS_SETUP_ERROR","HTTP_ERROR")))null else delay!=null,
+                    checkedAt=System.currentTimeMillis(),probeMode=mode,probeMessage=status)
+            }
+        }
+    }
 }

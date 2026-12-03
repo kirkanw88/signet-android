@@ -69,7 +69,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO){try{repository.refreshSubscription(id)}finally{_refreshingSubscriptions.update{it-id}}}
     }
     fun measureSubscription(id:String){measure(subscriptionId=id)}
-    fun measureServer(id:String){if(!_probing.value && vpn.value.phase !in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.DISCONNECTING))measure(serverId=id)}
+    fun measureServer(id:String){if((!_probing.value||automaticProbe) && vpn.value.phase !in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.DISCONNECTING))measure(serverId=id)}
     fun refresh() { if(_refreshing.value)return;_refreshing.value=true;viewModelScope.launch(Dispatchers.IO) {try{repository.refreshAll()}finally{_refreshing.value=false}} }
     fun save(s: Settings) { viewModelScope.launch { runCatching { s.probes.validated();repository.settings(s) }.onFailure { repository.notify("Проверьте настройки: HTTPS URL, таймаут и допустимые ограничения") } } }
     fun reset(full:Boolean) { viewModelScope.launch {
@@ -98,18 +98,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var automaticProbe=false
     fun cancelAutoProbes(){if(automaticProbe)probeJob?.cancel()}
     fun measure(onlySelected: Boolean = false,automatic:Boolean=false,subscriptionId:String?=null,serverId:String?=null) {
-        if (_probing.value) { if(!automatic)probeJob?.cancel(); return }
+        val previous=probeJob
+        if (_probing.value) {
+            if(automatic)return
+            previous?.cancel()
+            if(!automaticProbe)return
+        }
         _probing.value=true
         automaticProbe=automatic
         probeJob = viewModelScope.launch(Dispatchers.IO) {
+            previous?.join()
             _probing.value = true
+            automaticProbe=automatic
             try {
                 val options=state.value.settings.probes.validated()
                 val targets=if(serverId!=null)state.value.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)state.value.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(state.value.server)else state.value.servers.filter{it.enabled}
                 val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }
                 val now=System.currentTimeMillis()
                 // Cache only successful automatic measurements, not manual checks or errors.
-                val allowed=eligible.filterNot { automatic && ProbeFreshness.isFresh(it.checkedAt, now, it.available==true && it.latencyMs!=null, it.probeMode==options.mode.name) }
+                val fingerprints=eligible.associate { it.id to repository.probeFingerprint(it) }
+                val allowed=eligible.filterNot { automatic && repository.freshProbe(it,now) }
                     .sortedByDescending { it.id==state.value.selected }
                 targets.filterNot{it in eligible}.forEach{repository.measurement(it.id,null,options.mode.name,"CONSENT_REQUIRED")}
                 if(allowed.isEmpty())return@launch
@@ -150,7 +158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                         }
                                         val complete=samples.size==options.attempts
                                         repository.measurement(server.id,if(complete)samples.sorted()[samples.size/2]else null,
-                                            options.mode.name,if(complete)"OK"else status.takeUnless{it=="OK"}?:"FAILED")
+                                            options.mode.name,if(complete)"OK"else status.takeUnless{it=="OK"}?:"FAILED",fingerprints[server.id])
                                     } finally { _probingIds.update{it-server.id} }
                                 }
                                 }
@@ -173,7 +181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if(attempt<options.attempts-1)delay(options.intervalMs.toLong())
                     }
-                    batch.forEach { server->val values=samples.getValue(server.id).sorted();val complete=if(BuildConfig.SIGNET_ACCOUNT)values.isNotEmpty()else values.size==options.attempts;repository.measurement(server.id,if(complete)values.getOrNull(values.size/2)else null,options.mode.name,if(complete)"OK"else statuses[server.id]?.takeUnless{it=="OK"}?:"FAILED") }
+                    batch.forEach { server->val values=samples.getValue(server.id).sorted();val complete=if(BuildConfig.SIGNET_ACCOUNT)values.isNotEmpty()else values.size==options.attempts;repository.measurement(server.id,if(complete)values.getOrNull(values.size/2)else null,options.mode.name,if(complete)"OK"else statuses[server.id]?.takeUnless{it=="OK"}?:"FAILED",fingerprints[server.id]) }
                     _probingIds.value=emptySet()
                     delay(200)
                 }
