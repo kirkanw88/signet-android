@@ -164,6 +164,11 @@ class GlobeVisualTest {
                 compose.onNodeWithTag("home-globe").performTouchInput{swipeLeft(durationMillis=450)}
                 compose.waitUntil(10_000){view.rotationMoveCount>moves&&kotlin.math.abs(((view.globe.renderedYawDegrees-yaw+540f)%360f)-180f)>3f}
                 compose.onNodeWithTag("home-connect").assertExists()
+                // GLES and Compose use different frame pipelines. Semantics/renderer state
+                // can be ready before SurfaceFlinger has presented both updated surfaces.
+                compose.mainClock.advanceTimeBy(2000)
+                compose.waitForIdle()
+                Thread.sleep(2000)
                 val screenshot=File(directory,"theme-$mode.png")
                 assertTrue(UiDevice.getInstance(instrumentation).takeScreenshot(screenshot))
                 assertTrue(screenshot.length()>10_000)

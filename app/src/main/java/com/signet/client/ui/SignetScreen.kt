@@ -321,10 +321,10 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
                 shape=RoundedCornerShape(14.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min=50.dp).padding(horizontal=18.dp,vertical=10.dp),
                     horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                    if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White)
-                    else Icon(Icons.Outlined.PowerSettingsNew,null,tint=Color.White,modifier=Modifier.size(22.dp))
+                    if(phase in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING))CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=LocalContentColor.current)
+                    else Icon(Icons.Outlined.PowerSettingsNew,null,modifier=Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(actionLabel,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=16.sp,maxLines=2)
+                    Text(actionLabel,fontWeight=FontWeight.SemiBold,fontSize=16.sp,maxLines=2)
                 }
             }
         } else {
