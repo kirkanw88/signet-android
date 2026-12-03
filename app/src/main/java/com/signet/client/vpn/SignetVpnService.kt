@@ -170,7 +170,20 @@ class SignetVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if(intent?.action!="SWITCH_SERVER") explicitProxyRequest = intent?.action == "START_PROXY"
-        notification("Подключение…")
+        try {notification("Подключение…")}
+        catch(error:Exception) {
+            requested=false;connectJob?.cancel();networkJob?.cancel()
+            ConnectionLog.add("VPN","FOREGROUND_START_REJECTED",error.javaClass.simpleName)
+            scope.launch { mutex.withLock {
+                if(generation!=commandGeneration.get())return@withLock
+                sessionOwner?.takeIf { it!==this@SignetVpnService }?.stopCore()
+                sessionOwner=this@SignetVpnService
+                stopCore()
+                VpnState.status.value=VpnStatus(VpnPhase.ERROR,error="Android не разрешил запуск службы. Откройте приложение и разрешите VPN.")
+                stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId)
+            } }
+            return START_NOT_STICKY
+        }
         requested = true; retryCount = 0; permanentFailure = false
         connectJob?.cancel(); networkJob?.cancel()
         connectJob = scope.launch { repository.awaitReady(); reconnect(generation) }

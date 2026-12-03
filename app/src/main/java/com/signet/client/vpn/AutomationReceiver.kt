@@ -60,7 +60,7 @@ class AutomationReceiver:BroadcastReceiver() {
                         }
                         active -> Unit
                         state.server?.enabled!=true -> result="NO_SERVER"
-                        !state.settings.proxyOnly&&VpnService.prepare(app)!=null -> result="CONSENT_REQUIRED"
+                        VpnService.prepare(app)!=null -> result="CONSENT_REQUIRED"
                         else -> app.startForegroundService(Intent(app,SignetVpnService::class.java).apply {
                             if(state.settings.proxyOnly)action="START_PROXY"
                         })

@@ -117,11 +117,11 @@ class StabilityIntegrationTest {
         val originalHash=prefs.getString("capabilityHash",null)
         repository.import("""{"remarks":"AUTOMATION-FIXTURE","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":10888,"users":[{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]}]}}]}""")
         val sub=repository.state.value.subscriptions.last();val server=sub.servers.single()
-        suspend fun command(token:String,action:String):android.os.Bundle {
+        suspend fun command(token:String,action:String,requireSuccess:Boolean=true):android.os.Bundle {
             val response=kotlinx.coroutines.CompletableDeferred<android.os.Bundle>()
             val callback=object:android.os.ResultReceiver(android.os.Handler(android.os.Looper.getMainLooper())) {
                 override fun onReceiveResult(code:Int,data:android.os.Bundle?) {
-                    if(code==0&&data!=null)response.complete(data) else response.completeExceptionally(IllegalStateException("AUTOMATION_REJECTED"))
+                    if(data!=null&&(code==0||!requireSuccess))response.complete(data) else response.completeExceptionally(IllegalStateException("AUTOMATION_REJECTED"))
                 }
             }
             // Cross-package clients must transmit the framework parcelable, not their private subclass.
@@ -142,6 +142,17 @@ class StabilityIntegrationTest {
             repository.select(server.id)
             repository.settings(before.settings.copy(proxyOnly=false,reconnect=false,connectOnBoot=false,connectionCheckUrl="https://example.com"))
             val token=AutomationAccess.enable(context)
+            fun shell(command:String)=android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+            try {
+                shell("appops set ${context.packageName} ACTIVATE_VPN deny")
+                repository.settings(repository.state.value.settings.copy(proxyOnly=true))
+                assertEquals("Proxy mode must not bypass Android consent","CONSENT_REQUIRED",command(token,"CONNECT",false).getString("result"))
+                assertEquals(VpnPhase.DISCONNECTED,VpnState.status.value.phase)
+            } finally {
+                shell("appops set ${context.packageName} ACTIVATE_VPN allow")
+                repository.settings(repository.state.value.settings.copy(proxyOnly=false))
+            }
             val status=command(token,"STATUS")
             assertTrue("Disconnected selection must be accessible without connecting",status.getString("selectedServerId")==server.id)
             assertTrue(status.keySet().all { it in setOf("result","phase","tunActive","proxyOnly","serverId","selectedServerId") })
