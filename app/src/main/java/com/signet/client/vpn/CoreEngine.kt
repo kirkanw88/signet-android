@@ -27,6 +27,7 @@ internal interface CoreEngine {
     fun attach(service: VpnService, dns: String, network: Network)
     fun prepare(server: Server, fallbackDns: String, network: Network) = Unit
     fun validatePrepared(assets: File) = Unit
+    fun validateBeforeTun(server: Server, assets: File, dns: String, metricsPort: Int) = Unit
     fun freeMetricsPort(): Int
     fun start(session: EngineSession)
     fun running(): Boolean
@@ -43,13 +44,23 @@ internal class LibXrayEngine : CoreEngine {
     override fun freeMetricsPort(): Int =
         NativeCore.call("getFreePorts", JSONObject().put("count", 1))
             .getJSONArray("ports").getInt(0)
+    override fun validateBeforeTun(server: Server, assets: File, dns: String, metricsPort: Int) {
+        NativeCore.requireStopped()
+        val config = Profiles.androidRuntime(server, 0, metricsPort, assets.absolutePath, dns)
+        // testXray constructs inbounds. A dummy fd must never reach the TUN constructor.
+        // The real TUN inbound and fd are checked by runXray after establish().
+        config.remove("inbounds")
+        config.getJSONObject("env").remove("xray.tun.fd")
+        NativeCore.call("testXray", JSONObject().put("xrayJson", config.toString()), metricsPort)
+    }
     override fun start(session: EngineSession) {
         val config = Profiles.androidRuntime(session.server, session.tunFd, session.metricsPort,
             session.assets.absolutePath, session.fallbackDns)
-        NativeCore.call("runXray", JSONObject().put("xrayJson", config.toString()))
+        NativeCore.requireStopped()
+        NativeCore.call("runXray", JSONObject().put("xrayJson", config.toString()), session.metricsPort)
     }
-    override fun running(): Boolean = NativeCore.call("getXrayState").optBoolean("running")
+    override fun running(): Boolean = NativeCore.running()
     override fun stop(service: VpnService) {
-        try { NativeCore.call("stopXray") } finally { NativeCore.detach(service) }
+        try { NativeCore.stopAndVerify() } finally { NativeCore.detach(service) }
     }
 }

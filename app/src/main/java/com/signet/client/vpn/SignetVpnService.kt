@@ -164,7 +164,7 @@ class SignetVpnService : VpnService() {
             VpnState.status.update { it.copy(phase=VpnPhase.DISCONNECTING) }
             scope.launch { mutex.withLock {
                 if(generation!=commandGeneration.get())return@withLock
-                stopCore()
+                if(!stopCore())reportStopFailure()
                 if(!requested) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId) }
             } }
             return START_NOT_STICKY
@@ -176,10 +176,12 @@ class SignetVpnService : VpnService() {
             ConnectionLog.add("VPN","FOREGROUND_START_REJECTED",error.javaClass.simpleName)
             scope.launch { mutex.withLock {
                 if(generation!=commandGeneration.get())return@withLock
-                sessionOwner?.takeIf { it!==this@SignetVpnService }?.stopCore()
-                sessionOwner=this@SignetVpnService
-                stopCore()
-                VpnState.status.value=VpnStatus(VpnPhase.ERROR,error="Android не разрешил запуск службы. Откройте приложение и разрешите VPN.")
+                val old=sessionOwner
+                val stopped=old?.stopCore()?:true
+                if(stopped){
+                    sessionOwner=this@SignetVpnService
+                    VpnState.status.value=VpnStatus(VpnPhase.ERROR,error="Android не разрешил запуск службы. Откройте приложение и разрешите VPN.")
+                }else reportStopFailure()
                 stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId)
             } }
             return START_NOT_STICKY
@@ -193,13 +195,20 @@ class SignetVpnService : VpnService() {
     private suspend fun reconnect(generation:Long=commandGeneration.get()) = mutex.withLock {
         if (generation!=commandGeneration.get() || !requested || permanentFailure) return@withLock
         runningGeneration=generation
-        sessionOwner?.takeIf { it!==this }?.stopCore()
+        val priorOwner=sessionOwner
+        if(priorOwner!=null&&priorOwner!==this&&!priorOwner.stopCore()){
+            reportStopFailure()
+            return@withLock
+        }
         sessionOwner=this
         val current = VpnState.status.value
         val recovering=current.tunActive||current.phase in setOf(VpnPhase.CONNECTED,VpnPhase.RECONNECTING)
         VpnState.status.value = VpnStatus(if(recovering) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,tunActive=tun!=null,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
-        stopCore(closeTun=false)
+        if(!stopCore(closeTun=false)){
+            reportStopFailure()
+            return@withLock
+        }
         currentCoroutineContext().ensureActive()
         if(generation!=commandGeneration.get()||!requested)return@withLock
         val saved = repository.state.value.server
@@ -275,16 +284,22 @@ class SignetVpnService : VpnService() {
                 "exclude" -> settings.packages.filter { it != packageName && runCatching { packageManager.getApplicationInfo(it,0) }.isSuccess }.forEach(builder::addDisallowedApplication)
             }
             metricsPort = engine.freeMetricsPort()
+            startupStage="проверка конфигурации"
+            engine.validateBeforeTun(selected,assetDir,settings.dns,metricsPort)
+            startupStage="настройка TUN"
             val previousTun=tun
             currentCoroutineContext().ensureActive()
             if(generation!=commandGeneration.get()||!requested){stopCore(closeTun=false);return@withLock}
-            tun = builder.establish() ?: error("Разрешение VPN отозвано")
+            tun = builder.establish() ?: throw CoreFailure("TUN_FD_ERROR")
             ConnectionLog.add("VPN","TUN_ESTABLISHED")
             runCatching { previousTun?.close() }
             startupStage="запуск ядра"
             currentCoroutineContext().ensureActive()
             if(generation!=commandGeneration.get()||!requested){stopCore(closeTun=false);return@withLock}
-            engine.start(EngineSession(this, physical, dns, selected, tun!!.fd, assetDir, settings.dns, metricsPort))
+            val descriptor=tun ?: throw CoreFailure("TUN_FD_ERROR")
+            try { android.system.Os.fcntlInt(descriptor.fileDescriptor,android.system.OsConstants.F_GETFD,0) }
+            catch (_:android.system.ErrnoException) { throw CoreFailure("TUN_FD_ERROR") }
+            engine.start(EngineSession(this, physical, dns, selected, descriptor.fd, assetDir, settings.dns, metricsPort))
             ConnectionLog.add("DNS","XRAY_BRIDGE_READY")
             ConnectionLog.add("CORE","STARTED")
             // A running Go instance alone is insufficient: require real HTTPS over the selected outbound.
@@ -307,7 +322,7 @@ class SignetVpnService : VpnService() {
             }
             ConnectionLog.add("VPN","CONNECT_FAILED",ConnectionHealth.category(e))
             ConnectionLog.elapsed("VPN","FAILED_DURATION",connectionStarted)
-            if(e is CoreFailure && (e.code.endsWith("_UNSUPPORTED") || e.code.endsWith("_INVALID_CONFIG") || e.code in setOf("RUST_INVALID_PROFILE","RUST_UNRENDERED_TEMPLATE","RUST_SDK_LINKAGE","RUST_CREATE_INVALID_CONFIG","RUST_START_INVALID_CONFIG"))) {
+            if(e is CoreFailure && (e.code.endsWith("_UNSUPPORTED") || e.code.endsWith("_INVALID_CONFIG") || e.code in setOf("INVALID_CONFIG","GEO_ASSET_ERROR","RUST_INVALID_PROFILE","RUST_UNRENDERED_TEMPLATE","RUST_SDK_LINKAGE","RUST_CREATE_INVALID_CONFIG","RUST_START_INVALID_CONFIG"))) {
                 permanentFailure=true
                 networkJob?.cancel()
                 ConnectionLog.add("VPN","RETRY_SUPPRESSED","CONFIGURATION")
@@ -395,18 +410,38 @@ class SignetVpnService : VpnService() {
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(0, "Отключить", stop).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED) else startForeground(1, n)
     }
-    private fun stopCore(closeTun:Boolean=true) {
+    private fun reportStopFailure() {
+        VpnState.status.value=VpnStatus(VpnPhase.ERROR,error="Ядро не подтвердило остановку (CORE_STOP_FAILED)",tunActive=tun!=null)
+    }
+
+    // Called with sessionMutex held. An old service may release its own Android
+    // objects but must never stop the replacement service's native singleton.
+    private fun stopCore(closeTun:Boolean=true):Boolean {
         monitor?.cancel(); monitor = null
-        VpnState.proxyAccess.value=null
-        if(proxySession){runCatching { localProxy.stop() };proxySession=false}else runCatching { engine.stop(this) }
-        runCatching { geoLease?.close() };geoLease=null
-        if(closeTun){runCatching { tun?.close() }; tun = null}
+        var stopped=true
+        if(sessionOwner===this) {
+            VpnState.proxyAccess.value=null
+            stopped=runCatching { if(proxySession)localProxy.stop() else engine.stop(this) }.onFailure {
+                ConnectionLog.add("CORE","STOP_FAILED","CORE_STOP_FAILED")
+            }.isSuccess
+        }
+        proxySession=false
+        runCatching { geoLease?.close() }.onFailure { ConnectionLog.add("GEO","LEASE_CLOSE_FAILED") }
+        geoLease=null
+        if(closeTun){
+            runCatching {tun?.close()}.onFailure { ConnectionLog.add("VPN","TUN_CLOSE_FAILED","TUN_FD_ERROR") }
+            tun=null
+        }
+        return stopped
     }
     override fun onRevoke() {
         val generation=commandGeneration.incrementAndGet();val revokedStartId=latestStartId
         requested=false;connectJob?.cancel();networkJob?.cancel()
         scope.launch { mutex.withLock {
-            if(generation==commandGeneration.get()) {stopCore();VpnState.status.value=VpnStatus();stopSelf(revokedStartId)}
+            if(generation==commandGeneration.get()) {
+                if(stopCore())VpnState.status.value=VpnStatus() else reportStopFailure()
+                stopSelf(revokedStartId)
+            }
         } }
     }
     override fun onDestroy() {
@@ -415,8 +450,9 @@ class SignetVpnService : VpnService() {
         CoroutineScope(Dispatchers.IO).launch {
             mutex.withLock {
                 if(sessionOwner===this@SignetVpnService || sessionOwner==null) {
+                    if(!stopCore())reportStopFailure()
                     val last=VpnState.status.value
-                    stopCore();sessionOwner=null
+                    sessionOwner=null
                     ConnectionLog.flush()
                     VpnState.status.value=if(last.phase==VpnPhase.ERROR)last.copy(tunActive=false,proxyOnly=false,uploadRate=0,downloadRate=0)else VpnStatus()
                     runCatching { VpnWidget.update(this@SignetVpnService) }

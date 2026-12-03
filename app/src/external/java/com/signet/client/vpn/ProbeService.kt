@@ -25,6 +25,7 @@ open class ProbeService:Service() {
     private val protector=android.net.VpnService()
     @Volatile private var network:Network?=null
     private val bindFailed=java.util.concurrent.atomic.AtomicBoolean()
+    private var recycleWorker=false
     private var fallbackDns="1.1.1.1"
     private val listener=libXray.DialerController { fd->
         val manager=getSystemService(ConnectivityManager::class.java)
@@ -58,8 +59,15 @@ open class ProbeService:Service() {
         val fd=message.data.getParcelable<ParcelFileDescriptor>("requestFd")?:return@Handler true
         val reply=message.replyTo
         scope.launch {
-            val result=lock.withLock { runCatching { val raw=ParcelFileDescriptor.AutoCloseInputStream(fd).use{String(it.readLimited(16*1024*1024),Charsets.UTF_8)};execute(JSONObject(raw)) }.getOrElse{if(it is CancellationException)throw it;JSONObject().put("status",if(it is CoreFailure)it.code else"PROBE_ERROR")} }
-            runCatching{reply.send(Message.obtain(null,1).apply{data=Bundle().apply{putString("result",result.toString())}})}
+            lock.withLock {
+                val result=runCatching {
+                    val raw=ParcelFileDescriptor.AutoCloseInputStream(fd).use{String(it.readLimited(16*1024*1024),Charsets.UTF_8)}
+                    if(recycleWorker)throw CoreFailure("CORE_STOP_FAILED")
+                    execute(JSONObject(raw))
+                }.getOrElse{if(it is CancellationException)throw it;JSONObject().put("status",if(it is CoreFailure)it.code else"PROBE_ERROR")}
+                runCatching{reply.send(Message.obtain(null,1).apply{data=Bundle().apply{putString("result",result.toString())}})}
+                if(recycleWorker)android.os.Process.killProcess(android.os.Process.myPid())
+            }
         };true
     })
     override fun onBind(intent:Intent):IBinder=incoming.binder
@@ -147,19 +155,25 @@ open class ProbeService:Service() {
             val alpn=stream?.optJSONObject("tlsSettings")?.optJSONArray("alpn")
             val quic=alpn!=null&&alpn.length()==1&&alpn.optString(0)=="h3"
             val tcpCarrier=protocol in setOf("vless","vmess","trojan","shadowsocks","socks","http")&&transport in setOf("tcp","raw","ws","grpc","httpupgrade","xhttp","splithttp")&&!quic
+            // A physical address resolved by Android may differ from the address
+            // selected by Xray. Treat this secondary sample as timing only.
             val tcpDelay=if(endpoint!=null&&tcpCarrier){
                 stage="TCP_HANDSHAKE"
                 val physical=network?:throw CoreFailure("NO_NETWORK")
                 stage="DNS_LOOKUP"
                 val dnsStarted=SystemClock.elapsedRealtime()
-                val addresses=try { physical.getAllByName(endpoint.host).toList() } finally { dnsMs=SystemClock.elapsedRealtime()-dnsStarted }
-                stage="TCP_HANDSHAKE"
-                val tcpStarted=SystemClock.elapsedRealtime()
-                try { ProbeTcp.connect(addresses,endpoint.port,options.timeoutMs){physical.socketFactory.createSocket()} } finally { tcpMs=SystemClock.elapsedRealtime()-tcpStarted }
+                try {
+                    val addresses=try { physical.getAllByName(endpoint.host).toList() } finally { dnsMs=SystemClock.elapsedRealtime()-dnsStarted }
+                    stage="TCP_HANDSHAKE"
+                    val tcpStarted=SystemClock.elapsedRealtime()
+                    try { ProbeTcp.connect(addresses,endpoint.port,options.timeoutMs){physical.socketFactory.createSocket()} } finally { tcpMs=SystemClock.elapsedRealtime()-tcpStarted }
+                }catch(e:CancellationException){throw e}
+                catch(_:java.io.IOException){null}
             }else null
             stage="CONFIG_ERROR"
             // runXray parses the configuration itself; avoid a second cold core initialization for each ping.
             stage="CORE_ERROR";attemptedRun=true
+            NativeCore.requireStopped()
             bindFailed.set(false)
             trace=runCatching { ProbeNativeTrace(scope) }.getOrNull()
             trace?.configure(config)
@@ -194,6 +208,7 @@ open class ProbeService:Service() {
             val proxyDelay=SystemClock.elapsedRealtime()-requestStarted
             proxyMs=proxyDelay
             val delay=tcpDelay?:proxyDelay
+            if(options.mode==ProbeMode.TCP&&tcpDelay==null)stage="HTTPS_ONLY"
             result("OK",delay)
         } catch(e:CancellationException){throw e}
         catch(e:Exception){
@@ -216,10 +231,11 @@ open class ProbeService:Service() {
             result(status)
         }
         finally {
-            if(attemptedRun)runCatching{NativeCore.call("stopXray")}
+            if(attemptedRun)runCatching{NativeCore.stopAndVerify()}.onFailure{recycleWorker=true}
             trace?.close()
             client?.connectionPool?.evictAll()
             client?.dispatcher?.executorService?.shutdown()
+            if(recycleWorker&&currentCoroutineContext().isActive)throw CoreFailure("CORE_STOP_FAILED")
         }
     }
     override fun onDestroy(){scope.cancel();super.onDestroy();android.os.Process.killProcess(android.os.Process.myPid())}

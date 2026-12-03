@@ -39,7 +39,7 @@ class UpgradeCompatibilityTest {
                 .put("server",server.id).put("config",server.config).toString())
         } else {
             @Suppress("DEPRECATION") val version=context.packageManager.getPackageInfo(context.packageName,0).versionCode
-            assertEquals("Wrong upgrade version",290001,version)
+            assertEquals("Wrong upgrade version",290002,version)
             val expected=JSONObject(marker.readText())
             val state=repository.state.value
             val sub=state.subscriptions.single()

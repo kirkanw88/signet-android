@@ -42,13 +42,29 @@ object NativeCore {
         try { LibXray.resetDNS() } finally { underlying=null;proxyOwner=null }
     }
     @Synchronized fun detach(service: android.net.VpnService) {
-        if(protector===service){LibXray.resetDNS();protector=null;underlying=null}
+        if(protector===service){try { LibXray.resetDNS() } finally { protector=null;underlying=null }}
     }
-    @Synchronized fun call(method: String, payload: JSONObject = JSONObject()): JSONObject {
+    @Synchronized fun call(method: String, payload: JSONObject = JSONObject(), metricsPort: Int? = null): JSONObject {
         val response = JSONObject(LibXray.invoke(JSONObject().put("apiVersion", 3).put("method", method).put("payload", payload).toString()))
-        if(!response.optBoolean("success"))com.signet.client.data.ConnectionLog.add("CORE",method,"FAILED")
-        if(!response.optBoolean("success"))throw CoreFailure(com.signet.core.ProbeErrors.native(response.optString("error")))
+        if(!response.optBoolean("success")){
+            val code=com.signet.core.NativeFailure.classify(method,response.optString("error"),metricsPort)
+            com.signet.client.data.ConnectionLog.add("CORE","NATIVE_FAILED","operation=$method code=$code")
+            throw CoreFailure(code)
+        }
         return response.optJSONObject("data") ?: JSONObject()
+    }
+
+    fun running(): Boolean = call("getXrayState").getBoolean("running")
+
+    @Synchronized fun requireStopped() {
+        if(running())throw CoreFailure("CORE_ALREADY_RUNNING")
+    }
+
+    @Synchronized fun stopAndVerify() {
+        var failed = false
+        try { call("stopXray") } catch (_:Exception) { failed=true }
+        try { requireStopped() } catch (_:Exception) { failed=true }
+        if(failed)throw CoreFailure("CORE_STOP_FAILED")
     }
     fun version(): String = runCatching { call("xrayVersion").getString("version") }.getOrDefault("недоступно")
 }

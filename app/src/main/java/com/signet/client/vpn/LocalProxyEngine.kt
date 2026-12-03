@@ -26,15 +26,15 @@ internal class LocalProxyEngine {
         NativeCore.attachProxy(owner,bootstrapDns,network)
         attached=true
         try {
-            check(!NativeCore.call("getXrayState").optBoolean("running"))
+            NativeCore.requireStopped()
             // Fail early if another app already owns the requested loopback port.
             java.net.ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1",port)) }
             val metrics=NativeCore.call("getFreePorts",JSONObject().put("count",1)).getJSONArray("ports").getInt(0)
             val config=Profiles.proxyRuntime(server,port,metrics,assets.absolutePath,dns,user,password)
             val payload=JSONObject().put("xrayJson",config.toString())
-            NativeCore.call("testXray",payload)
+            NativeCore.call("testXray",payload,metrics)
             started=true // A failed native startup may still need cleanup.
-            NativeCore.call("runXray",payload)
+            NativeCore.call("runXray",payload,metrics)
             client=OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.HTTP,InetSocketAddress("127.0.0.1",port)))
                 .proxyAuthenticator { _,response ->
@@ -45,7 +45,7 @@ internal class LocalProxyEngine {
                 .callTimeout(7,TimeUnit.SECONDS).build()
             return metrics
         } catch(e:Exception) {
-            runCatching { stop() }
+            runCatching { stop() }.onFailure { com.signet.client.data.ConnectionLog.add("CORE","STOP_FAILED","PROXY") }
             throw e
         }
     }
@@ -63,7 +63,7 @@ internal class LocalProxyEngine {
             client?.connectionPool?.evictAll()
             client?.dispatcher?.executorService?.shutdown()
             client=null
-            if(started) NativeCore.call("stopXray")
+            if(started) NativeCore.stopAndVerify()
         } finally {
             try { NativeCore.detachProxy(owner) } finally { attached=false;started=false }
         }

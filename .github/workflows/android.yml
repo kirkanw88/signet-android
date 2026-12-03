@@ -272,7 +272,7 @@ jobs:
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/upgrade-after.txt
           adb shell appops set com.signet.client.external ACTIVATE_VPN allow
           adb shell pm grant com.signet.client.external android.permission.POST_NOTIFICATIONS
-          for port in 10888 10889 10890 10891 10894 10895 10896 18480 19095; do adb reverse tcp:$port tcp:$port; done
+          for port in 10888 10889 10890 10891 10894 10895 10896 10898 18480 19095; do adb reverse tcp:$port tcp:$port; done
           adb shell am instrument -w -r -e localVpn true -e class com.signet.client.GlobeVisualTest,com.signet.client.QrImageTest,com.signet.client.UniversalUiSmokeTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/ui-instrumentation.txt
           grep -Eq '^OK \(9 tests\)' tests/evidence/runtime/ui-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/ui-instrumentation.txt
@@ -291,7 +291,7 @@ jobs:
           adb shell pm grant com.signet.client.external android.permission.POST_NOTIFICATIONS
           adb shell am instrument -w -r -e localVpn true -e class com.signet.client.ClientIntegrationTest,com.signet.client.TemplateTransportTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/native-instrumentation.txt
           cat tests/evidence/runtime/ui-instrumentation.txt tests/evidence/runtime/native-instrumentation.txt > tests/evidence/runtime/instrumentation.txt
-          grep -Eq '^OK \(21 tests\)' tests/evidence/runtime/native-instrumentation.txt
+          grep -Eq '^OK \(23 tests\)' tests/evidence/runtime/native-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/native-instrumentation.txt
           adb shell am instrument -w -r -e class com.signet.client.StabilityIntegrationTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/stability-instrumentation.txt
           grep -Eq '^OK \(9 tests\)' tests/evidence/runtime/stability-instrumentation.txt

@@ -52,6 +52,55 @@ class ClientIntegrationTest {
     @Test fun realTunTrafficThroughLocalXhttpReality()=runBlocking {
         verifyLocalTun("vless://00000000-0000-4000-8000-000000000001@10.0.2.2:10890?security=reality&type=xhttp&path=%2Fsignet-local&mode=packet-up&pbk=6fJ8ZrtKPl03dmX4FA6WG61MIGgCm_sJKfZ0G4onWw0&fp=chrome&sni=www.microsoft.com&sid=0123456789abcdef#LOCAL%20TEST%20ONLY")
     }
+
+    @Test fun thirtyRestartsAndThirtyServerSwitchesReleaseTheNativeSession()=runBlocking<Unit> {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
+        val repository=get<Repository>(Repository::class.java)
+        val before=repository.awaitReady()
+        val token=java.util.UUID.randomUUID().toString()
+        val profiles=JSONArray()
+        for(index in 0..1) profiles.put(JSONObject(
+            """{"remarks":"LIFECYCLE-$token-$index","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":10888,"users":[{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]}]}}]}"""
+        ))
+        repository.import(profiles.toString())
+        val sub=repository.state.value.subscriptions.last()
+        val intent=Intent(context,SignetVpnService::class.java)
+        suspend fun start(serverId:String,action:String?=null) {
+            val previous=VpnState.status.value.since
+            repository.select(serverId)
+            context.startForegroundService(Intent(intent).setAction(action))
+            val state=withTimeout(35_000) { VpnState.status.first {
+                it.phase==VpnPhase.ERROR || (it.phase==VpnPhase.CONNECTED&&it.since>previous&&it.serverId==serverId)
+            } }
+            assertEquals(state.error,VpnPhase.CONNECTED,state.phase)
+            assertTrue(state.tunActive)
+            assertTrue(NativeCore.running())
+        }
+        suspend fun stop() {
+            context.startService(Intent(intent).setAction("STOP"))
+            val state=withTimeout(15_000){VpnState.status.first{it.phase in setOf(VpnPhase.DISCONNECTED,VpnPhase.ERROR)}}
+            assertEquals(state.error,VpnPhase.DISCONNECTED,state.phase)
+            assertFalse(state.tunActive)
+            assertFalse("Core must be stopped before another start",NativeCore.running())
+        }
+        try {
+            repository.settings(before.settings.copy(proxyOnly=false,connectOnBoot=false,reconnect=false,connectionCheckUrl="https://example.com"))
+            repeat(30) {
+                start(sub.servers[it%2].id)
+                stop()
+            }
+            start(sub.servers[0].id)
+            repeat(30) { start(sub.servers[(it+1)%2].id,"SWITCH_SERVER") }
+            stop()
+            assertEquals(profiles.length(),repository.state.value.subscriptions.single{it.id==sub.id}.servers.size)
+        } finally {
+            context.startService(Intent(intent).setAction("STOP"))
+            withTimeout(15_000){VpnState.status.first{it.phase in setOf(VpnPhase.DISCONNECTED,VpnPhase.ERROR)}}
+            repository.remove(sub.id)
+            repository.settings(before.settings)
+            before.selected?.let{repository.select(it)}
+        }
+    }
     @Test fun localProxyCarriesAuthenticatedHttpsWithoutTun()=runBlocking {
         Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
         assertNull("Grant VPN consent before the test",VpnService.prepare(context))

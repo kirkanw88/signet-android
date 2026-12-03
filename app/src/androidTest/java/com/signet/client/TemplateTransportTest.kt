@@ -36,6 +36,7 @@ class TemplateTransportTest {
     @Test fun tlsVision()=verify("tls-vision")
     @Test fun realityWithEmptyShortId()=verify("reality-empty-sid")
     @Test fun xhttpAuto()=verify("xhttp-auto")
+    @Test fun xhttpTls()=verify("xhttp-tls")
     @Test fun xhttpStreamUp()=verify("xhttp-stream-up")
     @Test fun xhttpStreamOne()=verify("xhttp-stream-one")
     @Test fun hysteria2()=verify("hysteria2")
@@ -55,13 +56,14 @@ class TemplateTransportTest {
         val single=measure(valid,0)
         assertEquals("Trusted carrier must reach the independently untrusted target", "TARGET_CERTIFICATE",single.status)
         assertNull(single.delay)
-        coroutineScope {
-            val good=async { measure(valid,1) }
-            val bad=async { measure(invalid,2) }
-            val carrier=bad.await()
-            assertEquals("Wrong carrier SNI must fail before target verification","CARRIER_TLS",carrier.status)
-            assertNull(carrier.delay)
-            assertEquals("TARGET_CERTIFICATE",good.await().status)
+        for(parallelism in listOf(2,4,8)) coroutineScope {
+            (1..parallelism).map { worker -> async {
+                val badCarrier = worker == 2
+                val result = measure(if(badCarrier)invalid else valid,worker)
+                assertEquals("worker=$worker concurrency=$parallelism",
+                    if(badCarrier)"CARRIER_TLS" else "TARGET_CERTIFICATE",result.status)
+                assertNull(result.delay)
+            } }.awaitAll()
         }
     }
 

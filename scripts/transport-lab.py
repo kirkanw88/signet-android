@@ -128,6 +128,7 @@ def generate(root,binary):
     inbound[-1]["settings"]["decryption"]=decryption
     inbound.append(vless_server(10895,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')}))
     inbound.append(vless_server(10896,{'network':'raw','security':'tls','tlsSettings':tls(root,True,'http/1.1')},True))
+    inbound.append(vless_server(10898,{'network':'xhttp','security':'tls','tlsSettings':tls(root,True,'http/1.1'),'xhttpSettings':{'path':'/signet-local'}}))
     inbound.append({'listen':'127.0.0.1','port':10897,'protocol':'hysteria','settings':{'version':2,'users':[{'auth':'lab-hy2-password','email':'lab@example.invalid'}]},'streamSettings':{'network':'hysteria','security':'tls','tlsSettings':tls(root,True,'h3'),'hysteriaSettings':{'version':2}}})
     for port,alpn in ((10891,'h2'),(10892,'h3')):
         inbound.append({'listen':'127.0.0.1','port':port,'protocol':'masque','settings':{'users':[{'email':'lab@example.invalid','pass':'lab-password'}],'address':['10.17.0.1/24','fd17:abcd::1/64'],'mtu':1400},'streamSettings':{'network':'masque','security':'tls','tlsSettings':tls(root,True,alpn),'masqueSettings':{'path':'/signet'}}})
@@ -142,6 +143,7 @@ def generate(root,binary):
     profiles['reality']=vless_client(10889,{'network':'tcp','security':'reality','realitySettings':r});profiles['reality']['settings']['vnext'][0]['users'][0]['flow']='xtls-rprx-vision'
     profiles['xhttp']=vless_client(10890,{'network':'xhttp','security':'reality','realitySettings':r,'xhttpSettings':{'path':'/signet-local','mode':'packet-up'}})
     profiles['raw-tls']=vless_client(10895,{'network':'raw','security':'tls','tlsSettings':tls(root,False,'http/1.1')})
+    profiles['xhttp-tls']=vless_client(10898,{'network':'xhttp','security':'tls','tlsSettings':tls(root,False,'http/1.1'),'xhttpSettings':{'path':'/signet-local','mode':'packet-up'}})
     profiles['tls-vision']=json.loads(json.dumps(profiles['raw-tls']))
     profiles['tls-vision']['settings']['vnext'][0]['port']=10896
     profiles['tls-vision']['settings']['vnext'][0]['users'][0]['flow']='xtls-rprx-vision'
