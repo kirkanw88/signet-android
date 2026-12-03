@@ -49,6 +49,10 @@ private val Accent:Color @Composable get()=AppColors.accent
     val s=state.settings;val context=LocalContext.current;val scope=rememberCoroutineScope()
     var dns by remember(s.dns){mutableStateOf(s.dns)}
     var health by remember(s.connectionCheckUrl){mutableStateOf(s.connectionCheckUrl)}
+    var proxyPort by remember(s.proxyPort){mutableStateOf(s.proxyPort.toString())}
+    val vpn by model.vpn.collectAsStateWithLifecycle()
+    val proxyAccess by VpnState.proxyAccess.collectAsStateWithLifecycle()
+    var revealProxyPassword by remember(proxyAccess){mutableStateOf(false)}
     val update by model.updates.state.collectAsStateWithLifecycle()
     val report by model.diagnostic.collectAsStateWithLifecycle()
     val logLines by ConnectionLog.entries.collectAsStateWithLifecycle()
@@ -131,6 +135,30 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
             }
             "connection"->{
+                if(android.os.Build.VERSION.SDK_INT>=29) SettingsCard {
+                    SettingsHeading("Режим подключения")
+                    val editable=vpn.phase==VpnPhase.DISCONNECTED
+                    Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        FilterChip(!s.proxyOnly,{model.save(s.copy(proxyOnly=false))},label={Text("VPN")},enabled=editable)
+                        FilterChip(s.proxyOnly,{model.save(s.copy(proxyOnly=true,connectOnBoot=false))},label={Text("Proxy Only")},enabled=editable)
+                    }
+                    if(!editable)Text("Для смены режима отключите соединение.",fontSize=12.sp,color=SecondaryInk,modifier=Modifier.padding(8.dp))
+                    if(s.proxyOnly){
+                        Text("Только приложения с настроенным прокси. Остальной трафик не защищён VPN.",fontSize=13.sp,color=SecondaryInk,modifier=Modifier.padding(8.dp))
+                        OutlinedTextField(proxyPort,{proxyPort=it.filter(Char::isDigit).take(5)},label={Text("Локальный порт")},singleLine=true,enabled=editable,modifier=Modifier.fillMaxWidth().padding(6.dp))
+                        GlassButton(onClick={
+                            val port=proxyPort.toIntOrNull()
+                            if(port!=null && port in 1024..65535)model.save(s.copy(proxyPort=port))
+                            else model.repository.notify("Допустимый порт: 1024–65535")
+                        },enabled=editable,modifier=Modifier.fillMaxWidth().padding(6.dp)){Text("Сохранить порт")}
+                    }
+                    proxyAccess?.let { access->
+                        Text("SOCKS5 / HTTP · 127.0.0.1:"+access.port,color=Ink,modifier=Modifier.padding(8.dp))
+                        Text("Логин: "+access.username,color=Ink,modifier=Modifier.padding(horizontal=8.dp))
+                        if(revealProxyPassword)SelectionContainer{Text("Пароль: "+access.password,color=Ink,modifier=Modifier.padding(8.dp))}
+                        TextButton(onClick={revealProxyPassword=!revealProxyPassword}){Text(if(revealProxyPassword)"Скрыть пароль" else "Показать пароль")}
+                    }
+                }
                 if (EngineFactory.rustAvailable) SettingsCard {
                     SettingsHeading("Сетевое ядро")
                     SettingsToggle("Rust (экспериментально)",
@@ -139,7 +167,7 @@ private val Accent:Color @Composable get()=AppColors.accent
                 }
                 SettingsCard {
                     SettingsToggle("Подключаться при открытии","Использовать выбранный сервер",s.autoConnect){model.save(s.copy(autoConnect=it))}
-                    SettingsToggle("Подключаться после перезагрузки","Только при ранее выданном разрешении VPN",s.connectOnBoot){model.save(s.copy(connectOnBoot=it))}
+                    if(!s.proxyOnly)SettingsToggle("Подключаться после перезагрузки","Только при ранее выданном разрешении VPN",s.connectOnBoot){model.save(s.copy(connectOnBoot=it))}
                     SettingsToggle("Обновлять GeoIP и GeoSite","Ежедневно через сеть без тарификации; при следующем подключении",s.geoAutoUpdate){model.save(s.copy(geoAutoUpdate=it))}
                     SettingsToggle("Восстанавливать соединение","При смене Wi-Fi или мобильной сети",s.reconnect){model.save(s.copy(reconnect=it))}
                     MenuItem(Icons.Outlined.Security,"Системные настройки VPN","Постоянный VPN и блокировка без VPN",{context.startActivity(Intent(AndroidSettings.ACTION_VPN_SETTINGS))})
