@@ -12,9 +12,11 @@ import org.koin.java.KoinJavaComponent.get
 
 /** Private entry point for trusted widget PendingIntents; never accept arbitrary profile data. */
 class VpnControlActivity : ComponentActivity() {
+    private var awaitingPermission=false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if(savedInstanceState != null) return
+        awaitingPermission=savedInstanceState?.getBoolean("awaiting_permission")==true
+        if(awaitingPermission)return
         when(intent.action) {
             START -> {
                 val state = VpnState.status.value
@@ -23,7 +25,7 @@ class VpnControlActivity : ComponentActivity() {
                     return
                 }
                 val permission = VpnService.prepare(this)
-                if(permission != null) startActivityForResult(permission, 1)
+                if(permission != null) { awaitingPermission=true;startActivityForResult(permission, 1) }
                 else startVpn()
             }
             STOP -> {
@@ -46,8 +48,13 @@ class VpnControlActivity : ComponentActivity() {
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        awaitingPermission=false
         if(requestCode == 1 && resultCode == RESULT_OK && VpnService.prepare(this) == null) startVpn()
         else finish()
+    }
+    override fun onSaveInstanceState(outState:Bundle) {
+        outState.putBoolean("awaiting_permission",awaitingPermission)
+        super.onSaveInstanceState(outState)
     }
     companion object {
         const val START = "com.signet.client.action.CONNECT"
