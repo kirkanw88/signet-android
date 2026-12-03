@@ -52,6 +52,57 @@ class ClientIntegrationTest {
     @Test fun realTunTrafficThroughLocalXhttpReality()=runBlocking {
         verifyLocalTun("vless://00000000-0000-4000-8000-000000000001@10.0.2.2:10890?security=reality&type=xhttp&path=%2Fsignet-local&mode=packet-up&pbk=6fJ8ZrtKPl03dmX4FA6WG61MIGgCm_sJKfZ0G4onWw0&fp=chrome&sni=www.microsoft.com&sid=0123456789abcdef#LOCAL%20TEST%20ONLY")
     }
+    @Test fun localProxyCarriesAuthenticatedHttpsWithoutTun()=runBlocking {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("localVpn")=="true")
+        assertNull("Grant VPN consent before the test",VpnService.prepare(context))
+        val repository=get<Repository>(Repository::class.java)
+        val before=repository.awaitReady()
+        assertEquals(VpnPhase.DISCONNECTED,VpnState.status.value.phase)
+        val name="PROXY-FIXTURE-"+java.util.UUID.randomUUID()
+        val config="""{"remarks":"$name","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"127.0.0.1","port":10888,"users":[{"id":"00000000-0000-4000-8000-000000000001","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"none"}}]}"""
+        val port=java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1")).use{it.localPort}
+        repository.import(config)
+        val sub=repository.state.value.subscriptions.single{it.title==name}
+        try {
+            repository.select(sub.servers.single().id)
+            repository.settings(before.settings.copy(proxyOnly=true,proxyPort=port,connectOnBoot=false,reconnect=false,connectionCheckUrl="https://example.com"))
+            context.startForegroundService(Intent(context,SignetVpnService::class.java).setAction("START_PROXY"))
+            val connected=withTimeout(40_000){VpnState.status.first{it.phase==VpnPhase.CONNECTED||it.phase==VpnPhase.ERROR}}
+            assertEquals(connected.error,VpnPhase.CONNECTED,connected.phase)
+            assertTrue(connected.proxyOnly)
+            assertFalse(connected.tunActive)
+            val access=requireNotNull(VpnState.proxyAccess.value)
+            assertEquals(port,access.port)
+            val proxy=java.net.Proxy(java.net.Proxy.Type.HTTP,java.net.InetSocketAddress("127.0.0.1",port))
+            val denied=OkHttpClient.Builder().proxy(proxy).callTimeout(10,TimeUnit.SECONDS).build()
+            try {
+                assertTrue("Unauthenticated HTTPS proxy request must be rejected",runCatching{
+                    denied.newCall(Request.Builder().url("https://example.com").build()).execute().use{it.isSuccessful}
+                }.getOrDefault(false).not())
+            } finally {denied.connectionPool.evictAll();denied.dispatcher.executorService.shutdown()}
+            val client=OkHttpClient.Builder().proxy(proxy).proxyAuthenticator{_,response->
+                if(response.request.header("Proxy-Authorization")!=null)null
+                else response.request.newBuilder().header("Proxy-Authorization",Credentials.basic(access.username,access.password)).build()
+            }.callTimeout(20,TimeUnit.SECONDS).build()
+            try {
+                client.newCall(Request.Builder().url("https://example.com").build()).execute().use{
+                    assertEquals(200,it.code)
+                    assertTrue(it.body!!.string().contains("Example Domain"))
+                }
+            }finally{client.connectionPool.evictAll();client.dispatcher.executorService.shutdown()}
+        }finally{
+            context.startService(Intent(context,SignetVpnService::class.java).setAction("STOP"))
+            try {
+                withTimeout(15_000){VpnState.status.first{it.phase==VpnPhase.DISCONNECTED}}
+                assertNull(VpnState.proxyAccess.value)
+            }finally {
+                repository.remove(sub.id)
+                before.selected?.let{repository.select(it)}
+                repository.settings(before.settings)
+            }
+        }
+    }
+
     private suspend fun verifyLocalTun(link: String?) {
         val args=InstrumentationRegistry.getArguments()
         Assume.assumeTrue("Start the authorized local fixture and pass -e localVpn true",args.getString("localVpn")=="true")
