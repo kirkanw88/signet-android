@@ -35,12 +35,14 @@ class AutomationReceiver:BroadcastReceiver() {
         val pending=goAsync();val app=context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             var result="OK"
+            var selectedId:String?=null
             try {
                 withTimeout(8000) {
                     // Recheck after asynchronous dispatch, including user revocation.
                     check(AutomationAccess.authorize(app,intent.getStringExtra("token")))
                     val repository=get<Repository>(Repository::class.java)
                     val state=repository.awaitReady()
+                    selectedId=state.selected
                     val status=VpnState.status.value
                     val active=status.tunActive||status.proxyOnly||status.phase in setOf(VpnPhase.CONNECTING,VpnPhase.CONNECTED,VpnPhase.RECONNECTING)
                     when {
@@ -52,6 +54,7 @@ class AutomationReceiver:BroadcastReceiver() {
                             val server=state.servers.firstOrNull { it.id==serverId&&it.enabled }
                             if(server==null)result="UNKNOWN_SERVER" else {
                                 repository.select(server.id)
+                                selectedId=server.id
                                 if(active)app.startForegroundService(Intent(app,SignetVpnService::class.java).setAction("SWITCH_SERVER"))
                             }
                         }
@@ -72,6 +75,7 @@ class AutomationReceiver:BroadcastReceiver() {
                     putString("result",result);putString("phase",status.phase.name)
                     putBoolean("tunActive",status.tunActive);putBoolean("proxyOnly",status.proxyOnly)
                     putString("serverId",status.serverId)
+                    putString("selectedServerId",selectedId)
                 }) }
                 pending.finish()
             }

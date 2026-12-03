@@ -16,8 +16,13 @@ Send an explicit broadcast to package `com.signet.client.external`, component
 | serverId | Existing enabled profile ID; required only by SELECT |
 
 An optional Android `ResultReceiver` extra `result` returns code 0 on acceptance,
-1 on rejection, with result, phase, tunActive, proxyOnly and serverId. Acceptance
+1 on rejection, with result, phase, tunActive, proxyOnly, serverId and selectedServerId. Acceptance
 does not mean the asynchronous VPN connection has completed; query STATUS.
+To configure SELECT, choose a profile in the app and read selectedServerId via
+STATUS; no connection is required to obtain that identifier.
+Cross-package Android clients should parcel/unparcel their callback through
+`ResultReceiver.CREATOR` before adding it to the Intent, so the receiving app
+does not need to load a private ResultReceiver subclass from the caller's APK.
 Unauthorized broadcasts receive no status or reply. Raw profiles, subscription
 URLs, settings and proxy passwords are never accepted or exposed by this API.
 
