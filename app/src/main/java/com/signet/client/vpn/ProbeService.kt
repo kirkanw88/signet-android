@@ -38,8 +38,12 @@ object Probes {
     suspend fun measureDetailed(context:Context,servers:List<Server>,options:ProbeSettings,validateOnly:Boolean=false,worker:Int=0):Map<String,ProbeMeasurement> = withTimeout((options.timeoutMs.toLong()*(if(options.mode==ProbeMode.TCP&&!validateOnly)2 else 1)+5000)*servers.size.coerceAtLeast(1)+5000) {
         options.validated();require(servers.size in 1..10);require(worker in 0..8)
         require(worker==0||!com.signet.client.BuildConfig.SIGNET_ACCOUNT)
-        val array=JSONArray();servers.forEach{array.put(JSONObject().put("id",it.id).put("config",it.config))}
-        val fallbackDns=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"1.1.1.1"else com.signet.client.data.SettingsStore(context).load().dns
+        val settings=com.signet.client.data.SettingsStore(context).load()
+        val array=JSONArray();servers.forEach{server->
+            val profile=RoutingPresets.apply(server,settings.routingPreset)
+            array.put(JSONObject().put("id",profile.id).put("config",profile.config))
+        }
+        val fallbackDns=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"1.1.1.1"else settings.dns
         val request=JSONObject().put("servers",array).put("options",options.json()).put("validateOnly",validateOnly).put("bootstrapDns",fallbackDns).toString().toByteArray()
         require(request.size<=16*1024*1024){"Конфигурация слишком велика для измерения"}
         val pipe=ParcelFileDescriptor.createPipe()

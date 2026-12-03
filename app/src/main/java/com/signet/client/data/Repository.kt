@@ -34,7 +34,7 @@ class Repository(private val context: Context, private val vault: Vault, private
     private var probeSave: Job? = null
     fun probeFingerprint(server:Server, settings:Settings=state.value.settings):String =
         com.signet.client.vpn.ProbeFreshness.fingerprint(server.config,
-            settings.probes.json().toString()+"|"+settings.dns+"|"+settings.preferRustCore,
+            settings.probes.json().toString()+"|"+settings.dns+"|"+settings.preferRustCore+"|"+settings.routingPreset,
             com.signet.client.vpn.NetworkIdentity.current(context))
     fun freshProbe(server:Server, now:Long):Boolean =
         com.signet.client.vpn.ProbeFreshness.isFresh(server.checkedAt,now,server.available==true&&server.latencyMs!=null,

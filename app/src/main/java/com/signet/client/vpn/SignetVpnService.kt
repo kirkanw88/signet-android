@@ -166,15 +166,17 @@ class SignetVpnService : VpnService() {
         VpnState.status.value = VpnStatus(if (current.phase == VpnPhase.CONNECTED) VpnPhase.RECONNECTING else VpnPhase.CONNECTING,proxyOnly=explicitProxyRequest)
         ConnectionHealth.clear()
         stopCore(closeTun=false)
-        val selected = repository.state.value.server
+        val saved = repository.state.value.server
         ConnectionLog.add("VPN","CONNECT_REQUESTED")
-        if (selected == null) { fail("Добавьте подписку и выберите сервер"); return@withLock }
+        if (saved == null) { fail("Добавьте подписку и выберите сервер"); return@withLock }
+        var selected:Server=saved
         if(com.signet.core.TransportChecks.requiresOAuthConsent(JSONObject(selected.config))&&!repository.allowsOAuth(selected.id)){fail("Для XDrive OAuth требуется согласие при повторном импорте подписки");return@withLock}
         if (!selected.enabled) { fail("Сервер отключён в подписке"); return@withLock }
         val connectionStarted=SystemClock.elapsedRealtime()
         var startupStage="настройка TUN"
         try {
             val settings = repository.state.value.settings
+            selected=com.signet.core.RoutingPresets.apply(selected,settings.routingPreset)
             val useProxy=explicitProxyRequest && settings.proxyOnly && Build.VERSION.SDK_INT>=29 && !isAlwaysOn && !isLockdownEnabled
             if(explicitProxyRequest && !useProxy) { permanentFailure=true; fail("Proxy Only недоступен при Always-on VPN или ограничениях Android"); return@withLock }
             engine = EngineFactory.create(if(useProxy)false else settings.preferRustCore)

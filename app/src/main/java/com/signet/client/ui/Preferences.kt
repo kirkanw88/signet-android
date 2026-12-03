@@ -199,6 +199,15 @@ private val Accent:Color @Composable get()=AppColors.accent
             }
             "routing"->{
                 SettingsCard {
+                    SettingsHeading("Маршрутизация")
+                    com.signet.core.RoutingPresets.choices.forEach { (preset,title) ->
+                        Row(Modifier.fillMaxWidth().clickable { model.save(s.copy(routingPreset=preset)) }.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(s.routingPreset==preset,{model.save(s.copy(routingPreset=preset))})
+                            Text(title,color=Ink,fontSize=14.sp)
+                        }
+                    }
+                }
+                SettingsCard {
                     SettingsHeading("DNS")
                     OutlinedTextField(dns,{dns=it},label={Text("Резервный DNS · IP")},singleLine=true,modifier=Modifier.fillMaxWidth().padding(6.dp))
                     GlassButton(onClick={if(com.signet.core.TemplateCompatibility.numericAddress(dns))model.save(s.copy(dns=dns))else model.repository.notify("Укажите IPv4 или IPv6 адрес")},modifier=Modifier.fillMaxWidth().padding(6.dp)){Text("Сохранить DNS")}

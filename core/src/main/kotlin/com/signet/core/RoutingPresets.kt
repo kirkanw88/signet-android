@@ -48,7 +48,8 @@ object RoutingPresets {
         when(preset){
             "needed" -> {
                 result.put(rule(true).put("domain",JSONArray().put("geosite:ru-blocked")))
-                result.put(rule(true).put("ip",JSONArray().put("geoip:ru-blocked")))
+                // Official Xray/V2Fly geoip.dat has no RU-BLOCKED country code.
+                // Never generate an invalid rule for a nonexistent dataset.
             }
             "except_ru" -> {
                 result.put(rule(false).put("domain",JSONArray().put("geosite:ru").put("domain:ru").put("domain:рф").put("geosite:private")))
