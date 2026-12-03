@@ -83,7 +83,8 @@ class Repository(private val context: Context, private val vault: Vault, private
                     }, Profiles.userInfo(o.optString("info")), o.optLong("updated"),o.optString("ageKey"),o.optJSONObject("metadata")?.let(SubscriptionMetadata::parse)?:SubscriptionMetadata(),o.optString("format","XRAY_JSON"),oauthConsent=o.optBoolean("oauthConsent"))
             }
             val network=com.signet.client.vpn.NetworkIdentity.current(context)
-            _state.value = AppState(loaded.map { sub -> sub.copy(servers=sub.servers.map { restoreProbe(it,settings,network) }) }, saved?.optString("selected"), settings)
+            val selected=saved?.optString("selected")?.takeIf { id -> id.isNotBlank()&&loaded.any { sub -> sub.servers.any { it.id==id&&it.enabled } } }
+            _state.value = AppState(loaded.map { sub -> sub.copy(servers=sub.servers.map { restoreProbe(it,settings,network) }) }, selected, settings)
             unlocked=true
             if(saved==null) persist()
             _state.update { it.copy(ready=true) }

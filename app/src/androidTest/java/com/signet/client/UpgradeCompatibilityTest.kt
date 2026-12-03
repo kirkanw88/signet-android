@@ -59,6 +59,7 @@ class UpgradeCompatibilityTest {
             repository.reset(true)
             assertTrue("Full reset changed installation HWID",installation()==expected.getString("installation"))
             assertTrue(repository.state.value.subscriptions.isEmpty())
+            assertNull("Clearing subscriptions must clear selection",repository.state.value.selected)
             marker.delete()
         }
     }
