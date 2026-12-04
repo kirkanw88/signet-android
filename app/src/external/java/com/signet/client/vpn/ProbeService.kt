@@ -24,7 +24,7 @@ open class ProbeService:Service() {
     private val lock=Mutex()
     private val protector=android.net.VpnService()
     @Volatile private var network:Network?=null
-    private val bindFailed=java.util.concurrent.atomic.AtomicBoolean()
+    private val bindFailure=java.util.concurrent.atomic.AtomicReference<ProbeSocketResult?>()
     private var recycleWorker=false
     private var fallbackDns="1.1.1.1"
     private val listener=libXray.DialerController { fd->
@@ -33,13 +33,51 @@ open class ProbeService:Service() {
         !vpn||protector.protect(fd.toInt())
     }
     private val controller=libXray.DialerController { fd->
-        val bound=listener.protectFd(fd)&&runCatching {
-            val physical=network?:throw CoreFailure("NO_NETWORK")
-            ParcelFileDescriptor.fromFd(fd.toInt()).use{physical.bindSocket(it.fileDescriptor)}
-            true
-        }.getOrDefault(false)
-        if(!bound)bindFailed.set(true)
-        bound
+        val result=ProbeSocketBinding(
+            route=::socketRoute,
+            protect={ runCatching { protector.protect(fd.toInt()) }.getOrDefault(false) },
+            bind={ physical -> bindSocket(physical,fd.toInt()) },
+        ).configure()
+        if(result!=ProbeSocketResult.OK)bindFailure.compareAndSet(null,result)
+        result==ProbeSocketResult.OK
+    }
+
+    private fun socketRoute():ProbeRoute<Network> {
+        val manager=getSystemService(ConnectivityManager::class.java)
+        val default=manager.activeNetwork
+        val caps=default?.let(manager::getNetworkCapabilities)
+        val direct=default?.takeIf{isPhysical(caps)}
+        val saved=network
+        val physical=direct?:saved?.takeIf{isEligiblePhysical(manager.getNetworkCapabilities(it))}?:physicalNetwork()
+        if(physical!=null)network=physical
+        return ProbeRoute(physical,needsProtection=direct==null,usesSystemDefault=direct!=null)
+    }
+
+    private fun isPhysical(caps:NetworkCapabilities?):Boolean =
+        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)==true &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+
+    private fun isEligiblePhysical(caps:NetworkCapabilities?):Boolean =
+        isPhysical(caps) && caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)==true
+
+    private fun bindSocket(physical:Network,fd:Int):ProbeSocketResult {
+        val socket=try { ParcelFileDescriptor.fromFd(fd) }
+        catch(_:java.io.IOException){return ProbeSocketResult.BIND_FD}
+        return try {
+            socket.use { physical.bindSocket(it.fileDescriptor) }
+            ProbeSocketResult.OK
+        }catch(_:SecurityException){
+            ProbeSocketResult.BIND_DENIED
+        }catch(error:java.io.IOException){
+            when(generateSequence<Throwable>(error){it.cause}.take(8)
+                .filterIsInstance<android.system.ErrnoException>().firstOrNull()?.errno) {
+                android.system.OsConstants.EACCES, android.system.OsConstants.EPERM -> ProbeSocketResult.BIND_DENIED
+                android.system.OsConstants.EBADF, android.system.OsConstants.ENOTSOCK,
+                android.system.OsConstants.EISCONN -> ProbeSocketResult.BIND_FD
+                android.system.OsConstants.ENONET, android.system.OsConstants.ENODEV -> ProbeSocketResult.NETWORK_LOST
+                else -> ProbeSocketResult.BIND_IO
+            }
+        }
     }
     override fun onCreate(){super.onCreate();libXray.LibXray.registerDialerController(controller);libXray.LibXray.registerListenerController(listener)}
     private fun bootstrap(resolve:Boolean=true){
@@ -90,8 +128,8 @@ open class ProbeService:Service() {
     }
     private fun physicalNetwork():Network? {
         val manager=getSystemService(ConnectivityManager::class.java)
-        fun eligible(n:Network)=manager.getNetworkCapabilities(n)?.let{it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&!it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)}==true
-        manager.activeNetwork?.takeIf(::eligible)?.let{return it}
+        fun eligible(n:Network)=isEligiblePhysical(manager.getNetworkCapabilities(n))
+        manager.activeNetwork?.takeIf{isPhysical(manager.getNetworkCapabilities(it))}?.let{return it}
         return manager.allNetworks.filter(::eligible).maxByOrNull{n->
             val caps=manager.getNetworkCapabilities(n)
             (if(caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true)2 else 0)+(if(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true)1 else 0)
@@ -174,7 +212,7 @@ open class ProbeService:Service() {
             // runXray parses the configuration itself; avoid a second cold core initialization for each ping.
             stage="CORE_ERROR";attemptedRun=true
             NativeCore.requireStopped()
-            bindFailed.set(false)
+            bindFailure.set(null)
             trace=runCatching { ProbeNativeTrace(scope) }.getOrNull()
             trace?.configure(config)
             val coreStarted=SystemClock.elapsedRealtime()
@@ -219,9 +257,13 @@ open class ProbeService:Service() {
                     // Xray writes its diagnostic from another thread. Only failed
                     // requests can wait for it, without affecting measured latency.
                     if(trace!=null&&trace.carrierFailure()==null&&tlsMs.get()<0&&!proxyRejected.get())delay(100)
+                    val failure=bindFailure.get()
                     when {
                         proxyRejected.get() -> "PROXY_AUTH"
-                        bindFailed.get() && tlsMs.get()<0 -> "NETWORK_BIND"
+                        failure!=null && tlsMs.get()<0 -> {
+                            stage=failure.name
+                            "NETWORK_BIND"
+                        }
                         else -> ProbeFailure.request(e,tlsStarted.get()!=0L,tlsMs.get()>=0,trace?.carrierFailure())
                     }
                 }

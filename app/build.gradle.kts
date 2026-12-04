@@ -48,7 +48,7 @@ android {
         }
         create("external") {
             // Reserve room above previous Rust test APK codes (28 + workflow run).
-            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290005
+            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290006
             versionName = "0.2.29"
             dimension = "edition"
             applicationIdSuffix = ".external"
