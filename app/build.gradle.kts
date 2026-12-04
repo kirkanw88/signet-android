@@ -48,7 +48,7 @@ android {
         }
         create("external") {
             // Reserve room above previous Rust test APK codes (28 + workflow run).
-            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290004
+            versionCode = providers.gradleProperty("signetVersionCode").orNull?.toInt()?.also { require(it in 280000..2100000000) } ?: 290005
             versionName = "0.2.29"
             dimension = "edition"
             applicationIdSuffix = ".external"
@@ -81,7 +81,13 @@ android {
         signingConfig = buildTypes.getByName("debug").signingConfig
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     } }
-    splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a", "x86_64"); isUniversalApk = true } }
+    val arm64Only = providers.gradleProperty("signetArm64Only").orNull == "true"
+    splits { abi {
+        isEnable = true
+        reset()
+        if (arm64Only) include("arm64-v8a") else include("arm64-v8a", "armeabi-v7a", "x86_64")
+        isUniversalApk = !arm64Only
+    } }
 }
 dependencies {
     implementation(project(":core"))

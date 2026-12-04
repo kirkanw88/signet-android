@@ -47,8 +47,10 @@ object NativeCore {
     @Synchronized fun call(method: String, payload: JSONObject = JSONObject(), metricsPort: Int? = null): JSONObject {
         val response = JSONObject(LibXray.invoke(JSONObject().put("apiVersion", 3).put("method", method).put("payload", payload).toString()))
         if(!response.optBoolean("success")){
-            val code=com.signet.core.NativeFailure.classify(method,response.optString("error"),metricsPort)
-            com.signet.client.data.ConnectionLog.add("CORE","NATIVE_FAILED","operation=$method code=$code")
+            val error=response.optString("error")
+            val code=com.signet.core.NativeFailure.classify(method,error,metricsPort)
+            val detail=if(code=="GEO_ASSET_ERROR")" detail="+com.signet.core.NativeFailure.geoDetail(error) else ""
+            com.signet.client.data.ConnectionLog.add("CORE","NATIVE_FAILED","operation=$method code=$code$detail")
             throw CoreFailure(code)
         }
         return response.optJSONObject("data") ?: JSONObject()

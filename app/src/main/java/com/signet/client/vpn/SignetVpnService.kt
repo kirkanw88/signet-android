@@ -240,9 +240,9 @@ class SignetVpnService : VpnService() {
             val bootstrap=linkDns.firstOrNull{it is Inet4Address}?:linkDns.firstOrNull()
             val dns=bootstrap?.hostAddress?:settings.dns
             ConnectionLog.add("DNS","BOOTSTRAP",if(bootstrap!=null)"NETWORK"else"FALLBACK")
-            geoLease=GeoAssets.acquire(this,settings.geoAutoUpdate)
-            val assetDir=geoLease!!.directory
             if(useProxy) {
+                geoLease=GeoAssets.acquire(this,settings.geoAutoUpdate)
+                val assetDir=geoLease!!.directory
                 startupStage="запуск локального прокси"
                 // Mode changes require an explicit start; system VPN starts never select proxy mode.
                 runCatching { tun?.close() };tun=null
@@ -263,7 +263,6 @@ class SignetVpnService : VpnService() {
             val preparedStarted=SystemClock.elapsedRealtime()
             engine.prepare(selected, settings.dns, physical)
             ConnectionLog.elapsed("CORE","PREPARE_DURATION",preparedStarted)
-            engine.validatePrepared(assetDir)
             ConnectionLog.add("CORE","CONFIG_PREPARED")
             startupStage="настройка TUN"
             engine.attach(this,if(dns.contains(':'))"[$dns]:53"else"$dns:53",physical)
@@ -286,7 +285,12 @@ class SignetVpnService : VpnService() {
             }
             metricsPort = engine.freeMetricsPort()
             startupStage="проверка конфигурации"
-            engine.validateBeforeTun(selected,assetDir,settings.dns,metricsPort)
+            val preparedAssets=GeoAssets.acquireValidated(this,settings.geoAutoUpdate) { directory ->
+                engine.validatePrepared(directory)
+                engine.validateBeforeTun(selected,directory,settings.dns,metricsPort)
+            }
+            geoLease=preparedAssets
+            val assetDir=preparedAssets.directory
             startupStage="настройка TUN"
             val previousTun=tun
             currentCoroutineContext().ensureActive()

@@ -72,6 +72,23 @@ class StabilityIntegrationTest {
             assertEquals(original,GeoAssets.prepare(sandbox))
         } finally {sandbox.filesDir.deleteRecursively()}
     }
+    @Test fun incompatibleCurrentGeodataUsesPreviousForThisProfileOnly() {
+        val sandbox=isolated()
+        try {
+            GeoAssets.publish(sandbox,stage(sandbox,true))
+            val previous=GeoAssets.prepare(sandbox)
+            GeoAssets.publish(sandbox,stage(sandbox))
+            val current=GeoAssets.prepare(sandbox)
+            val profile=com.signet.core.Profiles.parseJson(
+                """{"outbounds":[{"tag":"proxy","protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}]}"""
+            ).single()
+            val routed=com.signet.core.RoutingPresets.apply(profile,"needed")
+            GeoAssets.acquireValidated(sandbox,true){dir ->
+                LibXrayEngine().validateBeforeTun(routed,dir,"1.1.1.1",22111)
+            }.use { assertEquals(previous,it.directory) }
+            assertEquals(current,GeoAssets.prepare(sandbox))
+        } finally { sandbox.filesDir.deleteRecursively() }
+    }
     @Test fun nativeParserAcceptsBundledGeodataInIsolatedProcess()=runBlocking {
         val stage=stage(context,true)
         try {assertTrue("Native Geo validation failed",validateGeo(context,stage))}finally{stage.deleteRecursively()}

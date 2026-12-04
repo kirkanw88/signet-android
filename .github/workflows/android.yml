@@ -294,7 +294,7 @@ jobs:
           grep -Eq '^OK \(23 tests\)' tests/evidence/runtime/native-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/native-instrumentation.txt
           adb shell am instrument -w -r -e class com.signet.client.StabilityIntegrationTest com.signet.client.external.test/androidx.test.runner.AndroidJUnitRunner | tee tests/evidence/runtime/stability-instrumentation.txt
-          grep -Eq '^OK \(6 tests\)' tests/evidence/runtime/stability-instrumentation.txt
+          grep -Eq '^OK \(7 tests\)' tests/evidence/runtime/stability-instrumentation.txt
           ! grep -Eq 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' tests/evidence/runtime/stability-instrumentation.txt
           cat tests/evidence/runtime/stability-instrumentation.txt >> tests/evidence/runtime/instrumentation.txt
           adb pull /sdcard/Android/data/com.signet.client.external/files/vpn-memory tests/evidence/runtime/vpn-memory

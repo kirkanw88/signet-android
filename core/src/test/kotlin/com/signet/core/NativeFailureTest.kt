@@ -4,6 +4,12 @@ import org.junit.Test
 import kotlin.test.assertEquals
 
 class NativeFailureTest {
+    @Test fun geoDiagnosticsDistinguishMissingCategoryFileAndCorruption() {
+        assertEquals("ASSET_CATEGORY",NativeFailure.geoDetail("failed to check code PRIVATE from geosite.dat > EOF"))
+        assertEquals("ASSET_FILE",NativeFailure.geoDetail("failed to open geosite.dat > no such file or directory"))
+        assertEquals("ASSET_ACCESS",NativeFailure.geoDetail("failed to open geoip.dat > permission denied"))
+        assertEquals("ASSET_FORMAT",NativeFailure.geoDetail("error unmarshal Site in geosite.dat: PRIVATE"))
+    }
     @Test fun distinguishesNativeCausesFromTheConfigWrapper() {
         val cases=listOf(
             "xray is already running" to "CORE_ALREADY_RUNNING",

@@ -30,3 +30,6 @@ with zipfile.ZipFile(geo_cache) as z:
     for name in ('geoip.dat','geosite.dat'):
         (root / 'app/src/main/assets' / name).write_bytes(z.read(name))
 print('Verified official native artifact')
+import subprocess, sys
+subprocess.run([sys.executable, str(root / 'scripts/complete-geosite.py'),
+                str(root / 'app/src/main/assets/geosite.dat'), str(cache_dir)], check=True)

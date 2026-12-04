@@ -43,15 +43,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var probeJob: Job? = null
     fun import(text: String, ageKey: String = "",allowXDriveOAuth:Boolean=false) { viewModelScope.launch(Dispatchers.IO) { repository.import(com.signet.core.ImportReview.normalize(text),ageKey=ageKey,allowXDriveOAuth=allowXDriveOAuth) } }
     private var selectionJob: Job? = null
-    fun select(id: String) {
+    fun select(id: String) = select(id, reconnect=false)
+    private fun select(id: String, reconnect:Boolean) {
         selectionJob?.cancel()
         selectionJob = viewModelScope.launch {
             val before = vpn.value
             val active = before.phase in listOf(VpnPhase.CONNECTED,VpnPhase.CONNECTING,VpnPhase.RECONNECTING) ||
                 (before.phase == VpnPhase.ERROR && (before.tunActive || before.proxyOnly))
-            repository.select(id)
+            if(state.value.selected!=id)repository.select(id)
             if (state.value.selected != id) return@launch
-            if (active && (before.serverId != id || before.phase == VpnPhase.ERROR)) {
+            if (active && (reconnect || before.serverId != id || before.phase == VpnPhase.ERROR)) {
                 probeJob?.cancelAndJoin()
                 ensureActive()
                 if (vpn.value.phase != VpnPhase.DISCONNECTING && vpn.value.phase != VpnPhase.DISCONNECTED) {
@@ -81,6 +82,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun measureServer(id:String){if((!_probing.value||automaticProbe) && vpn.value.phase !in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.DISCONNECTING))measure(serverId=id)}
     fun refresh() { if(_refreshing.value)return;_refreshing.value=true;viewModelScope.launch(Dispatchers.IO) {try{repository.refreshAll()}finally{_refreshing.value=false}} }
     fun save(s: Settings) { viewModelScope.launch { runCatching { s.probes.validated();repository.settings(s) }.onFailure { repository.notify("Проверьте настройки: HTTPS URL, таймаут и допустимые ограничения") } } }
+    fun saveRoutingPreset(preset:String) { viewModelScope.launch {
+        val settings=state.value.settings
+        if(settings.routingPreset==preset)return@launch
+        repository.settings(settings.copy(routingPreset=preset))
+        state.value.selected?.let { select(it,reconnect=true) }
+    } }
     fun reset(full:Boolean) { viewModelScope.launch {
         try {
             probeJob?.cancelAndJoin()

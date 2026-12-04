@@ -1,5 +1,7 @@
 # Лицензии и происхождение
 
+Дополнение GeoSite для `RU-BLOCKED` взято из [runetfreedom/russia-blocked-geosite, 202612031053](https://github.com/runetfreedom/russia-blocked-geosite/releases/tag/202612031053), GPL-3.0. Текст лицензии включён в APK. Скрипт `scripts/complete-geosite.py` закрепляет исходный файл и его SHA-256, добавляет одну категорию, копирует `CATEGORY-RU` под именем `RU` и сохраняет исходные категории Xray.
+
 Бренд Signet: исходное изображение предоставлено пользователем, сохранено в assets/branding/original.jpg. Не подразумевается передача прав на товарный знак. SVG и VectorDrawable — детерминированные производные исходного изображения.
 
 libXray — MIT, XTLS, [исходный релиз](https://github.com/XTLS/libXray/tree/v26.11.9). Xray-core — MPL-2.0, [исходный релиз](https://github.com/XTLS/Xray-core/tree/v26.11.9); оригинальные тексты лицензий встроены в assets/licenses. Native AAR не изменялся. Соответствующие исходники и уведомления должны оставаться доступными при распространении.

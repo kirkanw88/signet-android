@@ -7,8 +7,12 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -18,9 +22,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.*
@@ -289,13 +297,14 @@ private fun UniversalPreferences(
             verticalArrangement=Arrangement.spacedBy(8.dp)
         ){
             SettingsCard {
-                SettingsChoice("Оформление",settings.theme,linkedMapOf(
-                    "dark" to "Тёмное","light" to "Светлое","system" to "Системное"
-                )) { model.save(settings.copy(theme=it)) }
-                SettingsChoice("Маршрутизация",settings.routingPreset,
-                    com.signet.core.RoutingPresets.choices.filterKeys{it!="custom"}) {
-                    model.save(settings.copy(routingPreset=it))
-                }
+                SettingsHeading("Оформление")
+                ThemeCards(settings.theme) { model.save(settings.copy(theme=it)) }
+            }
+            SettingsCard {
+                SettingsHeading("Маршрутизация")
+                RoutingPresetRows(settings.routingPreset,model::saveRoutingPreset)
+            }
+            SettingsCard {
                 MenuItem(Icons.Outlined.Apps,"Приложения","",{apps=true})
                 SettingsToggle("Автоподключение","",settings.autoConnect||settings.connectOnBoot) {
                     model.save(settings.copy(autoConnect=it,connectOnBoot=it))
@@ -324,20 +333,74 @@ private fun UniversalPreferences(
 }
 
 @Composable
-private fun SettingsChoice(title:String,value:String,choices:Map<String,String>,select:(String)->Unit){
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{expanded=true}.padding(horizontal=8.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
-            Text(choices[value]?:"Сохранённая",color=SecondaryInk,style=MaterialTheme.typography.bodySmall,
-                modifier=Modifier.weight(1f,fill=false))
-            Icon(Icons.Outlined.ExpandMore,null,tint=SecondaryInk)
+private fun ThemeCards(value:String,select:(String)->Unit){
+    Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal=4.dp,vertical=4.dp),
+        horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        for((key,label) in listOf("light" to "Светлое","dark" to "Тёмное","system" to "Системное")){
+            val selected=value==key
+            val border by animateColorAsState(if(selected)Accent else AppColors.border,tween(160),label="theme border")
+            val fill by animateColorAsState(if(selected)AppColors.tint else AppColors.surface,tween(160),label="theme fill")
+            Surface(Modifier.weight(1f),shape=RoundedCornerShape(10.dp),color=fill,border=BorderStroke(1.dp,border)){
+                Column(Modifier.fillMaxWidth().selectable(selected,role=Role.RadioButton,onClick={select(key)})
+                    .padding(horizontal=4.dp,vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    Box(Modifier.fillMaxWidth().height(40.dp)){
+                        ThemePreview(key,Modifier.matchParentSize().padding(horizontal=8.dp,vertical=2.dp))
+                        if(selected)Icon(Icons.Outlined.Check,null,Modifier.align(Alignment.TopEnd).size(14.dp),tint=Accent)
+                    }
+                    Text(label,style=MaterialTheme.typography.labelSmall,
+                        textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
         }
-        DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
-            choices.forEach { (key,label) ->
-                DropdownMenuItem(text={Text(label)},onClick={expanded=false;select(key)},
-                    trailingIcon={if(value==key)Icon(Icons.Outlined.Check,null)})
+    }
+}
+
+@Composable
+private fun ThemePreview(mode:String,modifier:Modifier){
+    Canvas(modifier){
+        val w=size.width
+        val h=size.height
+        fun paint(dark:Boolean){
+            val bg=if(dark)Color(0xFF101318) else Color(0xFFF3F5F7)
+            val surface=if(dark)Color(0xFF1B2028) else Color(0xFFFCFCFD)
+            val accent=if(dark)Color(0xFF92ACC8) else Color(0xFF435F7D)
+            drawRect(bg)
+            drawRect(accent,Offset(w*.18f,h*.18f),Size(w*.31f,h*.08f))
+            drawCircle(accent.copy(alpha=.65f),h*.17f,Offset(w*.5f,h*.48f))
+            drawRect(surface,Offset(w*.12f,h*.72f),Size(w*.76f,h*.17f))
+            drawRect(accent,Offset(w*.25f,h*.78f),Size(w*.5f,h*.05f))
+        }
+        when(mode){
+            "system" -> {
+                clipRect(right=w/2){paint(false)}
+                clipRect(left=w/2){paint(true)}
+            }
+            else -> paint(mode=="dark")
+        }
+    }
+}
+
+@Composable
+private fun RoutingPresetRows(value:String,select:(String)->Unit){
+    val icons=linkedMapOf("subscription" to Icons.Outlined.CreditCard,"all" to Icons.Outlined.Shield,
+        "except_ru" to Icons.Outlined.Public,"needed" to Icons.Outlined.Route)
+    Column(Modifier.selectableGroup()){
+        if(value=="custom")Text("Сохранённый пресет",color=SecondaryInk,style=MaterialTheme.typography.labelSmall,
+            modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp))
+        for((key,icon) in icons){
+            val selected=value==key
+            val fill by animateColorAsState(if(selected)AppColors.tint else Color.Transparent,tween(160),label="route fill")
+            val shape=RoundedCornerShape(9.dp)
+            Surface(shape=shape,color=fill){
+                Row(Modifier.fillMaxWidth().heightIn(min=44.dp).selectable(selected,role=Role.RadioButton,onClick={select(key)})
+                    .padding(horizontal=8.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                    Icon(icon,null,Modifier.size(18.dp),tint=if(selected)Accent else SecondaryInk)
+                    Text(com.signet.core.RoutingPresets.choices.getValue(key),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                    Box(Modifier.size(18.dp)){
+                        if(selected)Icon(Icons.Outlined.Check,null,tint=Accent)
+                    }
+                }
             }
         }
     }

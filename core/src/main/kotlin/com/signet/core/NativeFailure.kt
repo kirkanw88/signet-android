@@ -2,6 +2,18 @@ package com.signet.core
 
 /** Match native causes before generic wrappers such as "failed to build config". */
 object NativeFailure {
+    fun geoDetail(message: String): String {
+        val text = message.take(8192).lowercase(java.util.Locale.ROOT)
+        return when {
+            "permission denied" in text -> "ASSET_ACCESS"
+            "failed to open" in text || "no such file" in text || "cannot find the file" in text -> "ASSET_FILE"
+            "unmarshal" in text || "unexpected eof" in text -> "ASSET_FORMAT"
+            "failed to check code" in text || "code not found" in text ||
+                ("failed to load code" in text && text.trimEnd().endsWith("> eof")) -> "ASSET_CATEGORY"
+            else -> "ASSET_UNCLASSIFIED"
+        }
+    }
+
     fun classify(method: String, message: String, metricsPort: Int? = null): String {
         val text = message.take(8192).lowercase(java.util.Locale.ROOT)
         fun has(vararg patterns: String) = patterns.any(text::contains)

@@ -40,8 +40,26 @@ class UniversalUiSmokeTest {
         for(label in listOf("Настройки Ping","DNS","Сетевое ядро","Proxy Only","Управление из Tasker")){
             compose.onNodeWithText(label).assertDoesNotExist()
         }
-        compose.onNodeWithText("Оформление").performScrollTo().performClick()
-        compose.onNodeWithText("Светлое").performClick()
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val repository=get<Repository>(Repository::class.java)
+        val before=repository.state.value.settings
+        try {
+            for((theme,label) in listOf("light" to "Светлое","dark" to "Тёмное","system" to "Системное")){
+                compose.onNodeWithText(label).performScrollTo().performClick()
+                compose.waitUntil(5_000){repository.state.value.settings.theme==theme}
+                compose.onNodeWithText(label).assertIsSelected()
+            }
+            val presets=com.signet.core.RoutingPresets.choices.filterKeys { it!="custom" }
+            for((preset,label) in presets){
+                compose.onNodeWithText(label).performScrollTo().performClick()
+                compose.waitUntil(5_000){repository.state.value.settings.routingPreset==preset}
+                compose.onNodeWithText(label).assertIsSelected()
+            }
+            compose.activityRule.scenario.recreate()
+            val saved=runBlocking { com.signet.client.data.SettingsStore(context).load() }
+            assertEquals("system",saved.theme)
+            assertEquals(presets.keys.last(),saved.routingPreset)
+        } finally { runBlocking { repository.settings(before) } }
         compose.onNodeWithText("Журнал подключения").performScrollTo().performClick()
         compose.onNodeWithText("Экспорт").assertExists()
         compose.onNodeWithContentDescription("Назад").performClick()

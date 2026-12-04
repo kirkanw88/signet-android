@@ -53,18 +53,52 @@ object GeoAssets {
     class Lease internal constructor(val directory:File,private val release:()->Unit):Closeable {
         override fun close()=release()
     }
+    private fun lease(directory:File):Lease {
+        val file=RandomAccessFile(File(directory,".lease"),"rw")
+        try {
+            val lock=file.channel.lock(0,Long.MAX_VALUE,true)
+            return Lease(directory) { try { lock.release() } finally { file.close() } }
+        } catch(e:Exception) { file.close();throw e }
+    }
     fun acquire(context:Context,updates:Boolean):Lease=locked(context) { root ->
         if(!updates)return@locked Lease(bundled(context)) {}
         val current=read(root,"current")
         val name=listOfNotNull(current,read(root,"previous")).distinct().firstOrNull { valid(File(root,it)) }
         if(name==null)return@locked Lease(bundled(context)) {}
         if(name!=current)write(root,"current",name)
-        val dir=File(root,name)
-        val file=RandomAccessFile(File(dir,".lease"),"rw")
-        try {
-            val lease=file.channel.lock(0,Long.MAX_VALUE,true)
-            Lease(dir) { lease.release();file.close() }
-        } catch(e:Exception) { file.close();throw e }
+        lease(File(root,name))
+    }
+
+    /** Test profile compatibility outside the global lock while pinning its exact files. */
+    fun acquireValidated(context:Context,updates:Boolean,validate:(File)->Unit):Lease {
+        val candidates=if(updates)locked(context) { root ->
+            listOfNotNull(read(root,"current")?.let{it to "CURRENT"},
+                read(root,"previous")?.let{it to "PREVIOUS"}).distinctBy{it.first}
+        }else emptyList()
+        fun validateLease(candidate:Lease,label:String):Lease? {
+            try {
+                validate(candidate.directory)
+                com.signet.client.data.ConnectionLog.add("GEO","ACTIVE_GENERATION",label)
+                return candidate
+            }catch(error:Throwable){
+                try { candidate.close() } catch(closeError:Exception) { error.addSuppressed(closeError) }
+                if(error !is CoreFailure||error.code!="GEO_ASSET_ERROR"||label=="BUNDLED")throw error
+                com.signet.client.data.ConnectionLog.add("GEO","GENERATION_INCOMPATIBLE",label)
+                return null
+            }
+        }
+        for((name,label) in candidates){
+            val candidate=locked(context) { root ->
+                val dir=File(root,name)
+                if(valid(dir))lease(dir) else null
+            }
+            if(candidate==null){
+                com.signet.client.data.ConnectionLog.add("GEO","GENERATION_INVALID",label)
+            }else{
+                validateLease(candidate,label)?.let{return it}
+            }
+        }
+        return checkNotNull(validateLease(Lease(bundled(context)){},"BUNDLED"))
     }
     fun prepare(context:Context):File=locked(context) { root ->
         listOfNotNull(read(root,"current"),read(root,"previous")).map { File(root,it) }
