@@ -166,17 +166,54 @@ import androidx.compose.ui.semantics.Role
         if(state.subscriptions.isEmpty()||(filtering&&matches==0))item(key="empty"){Text(if(state.subscriptions.isEmpty())"Добавьте подписку, чтобы увидеть серверы"else"Ничего не найдено",Modifier.padding(vertical=24.dp),color=AppColors.muted)}
     }
     settingsId?.let{id->state.subscriptions.firstOrNull{it.id==id}?.let{sub->
-        AlertDialog(onDismissRequest={settingsId=null},title={Text("Настройка подписки")},text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text(SubscriptionMetadata.text(sub.title,200),fontWeight=FontWeight.SemiBold)
-                val url=sub.url
-                if(url!=null){
-                    OutlinedTextField(value=url,onValueChange={},readOnly=true,label={Text("Ссылка подписки")},minLines=2,maxLines=5,modifier=Modifier.fillMaxWidth())
-                    TextButton(onClick={ClipboardTransfers.copy(context,"Subscription",url);android.widget.Toast.makeText(context,"Ссылка скопирована",android.widget.Toast.LENGTH_SHORT).show()}){Icon(Icons.Outlined.ContentCopy,null);Text("Копировать ссылку",Modifier.padding(start=8.dp))}
-                }else Text("Подписка добавлена из конфигурации. Ссылки для обновления нет.",color=AppColors.muted)
-                TextButton(onClick={pinSubscription(id)}){Icon(Icons.Outlined.PushPin,null);Text(if(id in state.settings.pinnedSubscriptions)"Открепить подписку"else"Закрепить подписку",Modifier.padding(start=8.dp))}
-            }
-        },confirmButton={TextButton(onClick={settingsId=null}){Text("Закрыть")}},dismissButton={TextButton(onClick={settingsId=null;removeId=id}){Text("Удалить подписку",color=AppColors.warning)}})
+        var showFullLink by remember(id) { mutableStateOf(false) }
+        val pinned = id in state.settings.pinnedSubscriptions
+        val linkShape = RoundedCornerShape(12.dp)
+        AlertDialog(
+            onDismissRequest = { settingsId = null },
+            title = {
+                Text(SubscriptionMetadata.text(sub.title,200), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val url = sub.url
+                    if (url != null) {
+                        Row(
+                            Modifier.fillMaxWidth().background(AppColors.tint.copy(alpha = .24f), linkShape),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                Modifier.weight(1f)
+                                    .clickable(onClickLabel = if (showFullLink) "Свернуть ссылку" else "Показать ссылку") {
+                                        showFullLink = !showFullLink
+                                    }.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text("Ссылка подписки", style = MaterialTheme.typography.labelMedium)
+                                Text(url, maxLines = if (showFullLink) Int.MAX_VALUE else 2,
+                                    overflow = TextOverflow.Ellipsis, color = AppColors.muted,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = {
+                                ClipboardTransfers.copy(context, "Subscription", url)
+                                android.widget.Toast.makeText(context,"Ссылка скопирована",android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Icon(Icons.Outlined.ContentCopy, "Копировать ссылку", Modifier.size(19.dp)) }
+                        }
+                    } else {
+                        Text("Ссылки для обновления нет", color = AppColors.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { pinSubscription(id) }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Icon(Icons.Outlined.PushPin, null, Modifier.size(18.dp))
+                        Text(if (pinned) "Открепить" else "Закрепить", Modifier.padding(start = 8.dp))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { settingsId = null; removeId = id }) {
+                    Text("Удалить", color = AppColors.warning)
+                }
+            },
+            confirmButton = { TextButton(onClick = { settingsId = null }) { Text("Готово") } }
+        )
     }}
     removeId?.let{id->
         val label=state.subscriptions.firstOrNull{it.id==id}?.title.orEmpty()

@@ -18,6 +18,50 @@
         <package android:name="ru.yandex.yandexmaps" /><package android:name="ru.yandex.yandexnavi" />
         <package android:name="com.yandex.browser" /><package android:name="ru.yandex.searchplugin" />
         <package android:name="ru.yandex.music" /><package android:name="ru.yandex.disk" /><package android:name="ru.yandex.taxi" />
+        <!-- User-facing apps for the needed-sites allowlist. -->
+        <package android:name="ai.perplexity.app.android" />
+        <package android:name="ai.x.grok" />
+        <package android:name="ch.protonmail.android" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.android.vending" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.beszeldashboard.app" />
+        <package android:name="com.brave.browser" />
+        <package android:name="com.deepseek.chat" />
+        <package android:name="com.discord" />
+        <package android:name="com.facebook.katana" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.google.android.apps.docs" />
+        <package android:name="com.google.android.apps.docs.editors.docs" />
+        <package android:name="com.google.android.apps.docs.editors.sheets" />
+        <package android:name="com.google.android.apps.googleassistant" />
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.google.android.apps.tachyon" />
+        <package android:name="com.google.android.apps.translate" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.gm" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.pixverseai.pixverse" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.tradingview.tradingviewapp" />
+        <package android:name="com.twitter.android" />
+        <package android:name="com.valvesoftware.android.steam.community" />
+        <package android:name="com.wallet.crypto.trustapp" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="kz.lava.bundle" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thoughtcrime.securesms" />
+        <package android:name="org.zwanoo.android.speedtest" />
+        <package android:name="ru.yamaguchi.android" />
     </queries>
     <application android:name=".SignetApp" android:theme="@style/Theme.Signet" android:label="Signet VPN" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">

@@ -82,6 +82,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun measureServer(id:String){if((!_probing.value||automaticProbe) && vpn.value.phase !in listOf(VpnPhase.CONNECTING,VpnPhase.RECONNECTING,VpnPhase.DISCONNECTING))measure(serverId=id)}
     fun refresh() { if(_refreshing.value)return;_refreshing.value=true;viewModelScope.launch(Dispatchers.IO) {try{repository.refreshAll()}finally{_refreshing.value=false}} }
     fun save(s: Settings) { viewModelScope.launch { runCatching { s.probes.validated();repository.settings(s) }.onFailure { repository.notify("Проверьте настройки: HTTPS URL, таймаут и допустимые ограничения") } } }
+    internal fun saveAppRouting(mode: String, selected: Set<String>, previous: Set<String>? = null) {
+        viewModelScope.launch {
+            val current = state.value.settings
+            val updated = if (previous != null) NeededApps.withSelection(current, previous, selected)
+                else current.copy(appMode = mode, packages = selected)
+            if (updated == current) return@launch
+            repository.settings(updated)
+            state.value.selected?.let { select(it, reconnect = true) }
+        }
+    }
+
     fun saveRoutingPreset(preset:String) { viewModelScope.launch {
         val settings=state.value.settings
         if(settings.routingPreset==preset)return@launch
@@ -115,6 +126,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelAutoProbes(){if(automaticProbe)probeJob?.cancel()}
     fun cancelUiProbes(){probeJob?.cancel()}
     fun measure(onlySelected: Boolean = false,automatic:Boolean=false,subscriptionId:String?=null,serverId:String?=null) {
+        if (android.net.VpnService.prepare(getApplication<Application>()) != null) return
         val previous=probeJob
         if (_probing.value) {
             if(automatic)return
@@ -128,7 +140,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _probing.value = true
             automaticProbe=automatic
             try {
-                val snapshot=state.value
+                val snapshot = repository.awaitReady()
+                if (android.net.VpnService.prepare(getApplication<Application>()) != null) return@launch
                 val options=snapshot.settings.effectiveProbes().validated()
                 val targets=if(serverId!=null)snapshot.servers.filter{it.id==serverId&&it.enabled}else if(subscriptionId!=null)snapshot.subscriptions.firstOrNull{it.id==subscriptionId}?.servers.orEmpty().filter{it.enabled}else if(onlySelected)listOfNotNull(snapshot.server)else snapshot.servers.filter{it.enabled}
                 val eligible=targets.filter { !com.signet.core.TransportChecks.requiresOAuthConsent(org.json.JSONObject(it.config))||repository.allowsOAuth(it.id) }

@@ -272,7 +272,22 @@ class SignetVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
             // Rust SDK protects sockets but does not bind them to a specific Android Network.
             builder.setUnderlyingNetworks(if (engine is LibXrayEngine) arrayOf(physical) else null)
-            when (settings.appMode) {
+            if (com.signet.client.data.NeededApps.enabled(settings)) {
+                val automatic = com.signet.client.data.NeededApps.automaticPackages(packageManager)
+                val allowed = com.signet.client.data.NeededApps.tunnelPackages(settings, automatic, packageName) {
+                    runCatching { packageManager.getApplicationInfo(it, 0) }.isSuccess
+                }
+                // Signet's own UID stays in the allowlist even when no other app qualifies.
+                // Android blocks apps outside the list when Always-on lockdown is enabled.
+                builder.addAllowedApplication(packageName)
+                for (app in allowed - packageName) {
+                    try {
+                        builder.addAllowedApplication(app)
+                    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                        // The app may have been uninstalled after discovery.
+                    }
+                }
+            } else when (settings.appMode) {
                 "include" -> {
                     require(settings.packages.isNotEmpty()) { "Выберите приложения для VPN" }
                     val visible=settings.packages.filter { runCatching { packageManager.getApplicationInfo(it,0) }.isSuccess }

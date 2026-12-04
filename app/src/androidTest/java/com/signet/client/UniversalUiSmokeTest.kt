@@ -33,11 +33,11 @@ class UniversalUiSmokeTest {
         compose.onNodeWithTag("home-connect").assertExists()
         compose.onNodeWithText("Добавить подписку").assertExists()
         compose.onNodeWithContentDescription("Настройки").performClick()
-        listOf("Оформление","Маршрутизация","Приложения","Автоподключение",
+        listOf("Оформление","Маршрутизация","Приложения","Настройки Ping","Автоподключение",
             "Проверить обновления","Журнал подключения","Частичный сброс","Полный сброс").forEach {
             compose.onNodeWithText(it).performScrollTo().assertIsDisplayed()
         }
-        for(label in listOf("Настройки Ping","DNS","Сетевое ядро","Proxy Only","Управление из Tasker")){
+        for(label in listOf("DNS","Сетевое ядро","Proxy Only","Управление из Tasker")){
             compose.onNodeWithText(label).assertDoesNotExist()
         }
         val context=InstrumentationRegistry.getInstrumentation().targetContext

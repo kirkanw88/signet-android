@@ -59,7 +59,8 @@ private val Warning:Color @Composable get()=AppColors.warning
 private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun SignetScreen(model: MainViewModel, connect: ()->Unit) {
+@Composable internal fun SignetScreen(model: MainViewModel, requestVpn: (VpnRequest) -> Unit, autoConnect: () -> Unit) {
+    val connect = { requestVpn(VpnRequest(VpnAction.CONNECT)) }
     val storedState by model.state.collectAsStateWithLifecycle()
     val refreshing by model.refreshing.collectAsStateWithLifecycle()
     val refreshingGroups by model.refreshingSubscriptions.collectAsStateWithLifecycle()
@@ -111,12 +112,12 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
             do{model.checkUpdates(automatic=true);if(BuildConfig.SIGNET_ACCOUNT)break;delay(2*60_000L)}while(true)
         }
     }
-    LaunchedEffect(state.ready) { if(state.ready && state.settings.autoConnect && state.server != null && vpn.phase==VpnPhase.DISCONNECTED) connect() }
+    LaunchedEffect(state.ready) { if(state.ready && state.settings.autoConnect && state.server != null && vpn.phase==VpnPhase.DISCONNECTED) autoConnect() }
     LaunchedEffect(state.ready,state.settings.probes.pingOnLaunch) {
         if(!BuildConfig.SIGNET_ACCOUNT && state.ready && state.settings.probes.pingOnLaunch && !launchPingHandled) {
             launchPingHandled=true
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                if(state.servers.any{it.enabled})model.measure()
+                if(state.servers.any{it.enabled})model.measure(automatic=true)
                 // One pass per Activity instance; repeatOnLifecycle must not rerun this scan.
                 return@repeatOnLifecycle
             }
@@ -149,7 +150,7 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
                 if(BuildConfig.SIGNET_ACCOUNT)update.available?.let{UpdateBanner(it,model)}
                 when(page) {
                     0 -> Home(state,vpn,model,connect,{if(BuildConfig.SIGNET_ACCOUNT)page=2;addMenu=true},{showServers=true},{page=3;openDiagnostics=true})
-                    2 -> Subscriptions(state,{addMenu=true},model::remove,model::refresh,model::openAccount,if(BuildConfig.SIGNET_ACCOUNT)model.account else null, model, {
+                    2 -> Subscriptions(state,{addMenu=true},model::remove,model::refresh,model::openAccount,if(BuildConfig.SIGNET_ACCOUNT)model.account else null, model, requestVpn, {
                         runCatching{ClipboardTransfers.read(context,16*1024).also{require(com.signet.core.SubscriptionMetadata.safeLink(it)!=null)}}
                             .onSuccess{input=it;ageKey="";oauthConsent=false;add=true}.onFailure{model.repository.notify("В буфере нет корректной HTTPS ссылки подписки")}
                     })
@@ -187,8 +188,8 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
         if(showServers){
             val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
             ModalBottomSheet(onDismissRequest={showServers=false},sheetState=sheet,containerColor=Surface,contentColor=AppColors.text,modifier=Modifier.testTag("server-sheet")) {
-                LocationList(state,vpn,probing,{id->model.select(id);scope.launch{sheet.hide();showServers=false}},model::favorite,{model.measure()},model::refresh,
-                    Modifier.fillMaxWidth().fillMaxHeight(.88f).padding(horizontal=if(BuildConfig.SIGNET_ACCOUNT)20.dp else 12.dp),activeProbes=activeProbes,toggleSubscription=model::toggleSubscription,pinSubscription=model::pinSubscription,refreshSubscription=model::refreshSubscription,pingSubscription=model::measureSubscription,removeSubscription=model::remove,refreshingSubscriptions=refreshingGroups,addSubscription={showServers=false;addMenu=true},pingServer=model::measureServer)
+                LocationList(state,vpn,probing,{id->model.select(id);scope.launch{sheet.hide();showServers=false}},model::favorite,{requestVpn(VpnRequest(VpnAction.PING_ALL))},model::refresh,
+                    Modifier.fillMaxWidth().fillMaxHeight(.88f).padding(horizontal=if(BuildConfig.SIGNET_ACCOUNT)20.dp else 12.dp),activeProbes=activeProbes,toggleSubscription=model::toggleSubscription,pinSubscription=model::pinSubscription,refreshSubscription=model::refreshSubscription,pingSubscription={requestVpn(VpnRequest(VpnAction.PING_SUBSCRIPTION,it))},removeSubscription=model::remove,refreshingSubscriptions=refreshingGroups,addSubscription={showServers=false;addMenu=true},pingServer={requestVpn(VpnRequest(VpnAction.PING_SERVER,it))})
             }
         }
         if(BuildConfig.SIGNET_ACCOUNT&&accountPage!=null)MobileAccountScreen(model,accountPage!!){model.accountPage.value=null}
@@ -423,11 +424,11 @@ private val Error:Color @Composable get()=MaterialTheme.colorScheme.error
     }
 }
 
-@Composable private fun Subscriptions(state:AppState,add:()->Unit,remove:(String)->Unit,refresh:()->Unit,account:(String)->Unit,mobile:MobileAccount?,model:MainViewModel,paste:()->Unit){
+@Composable private fun Subscriptions(state:AppState,add:()->Unit,remove:(String)->Unit,refresh:()->Unit,account:(String)->Unit,mobile:MobileAccount?,model:MainViewModel,requestVpn:(VpnRequest)->Unit,paste:()->Unit){
     if(!BuildConfig.SIGNET_ACCOUNT){
         val vpn by model.vpn.collectAsStateWithLifecycle();val probing by model.probing.collectAsStateWithLifecycle()
         val active by model.probingIds.collectAsStateWithLifecycle();val refreshing by model.refreshingSubscriptions.collectAsStateWithLifecycle()
-        LocationList(state,vpn,probing,model::select,model::favorite,{model.measure()},model::refresh,Modifier.fillMaxSize().padding(horizontal=if(BuildConfig.SIGNET_ACCOUNT)20.dp else 12.dp),activeProbes=active,toggleSubscription=model::toggleSubscription,pinSubscription=model::pinSubscription,refreshSubscription=model::refreshSubscription,pingSubscription=model::measureSubscription,removeSubscription=model::remove,refreshingSubscriptions=refreshing,addSubscription=add,management=true)
+        LocationList(state,vpn,probing,model::select,model::favorite,{requestVpn(VpnRequest(VpnAction.PING_ALL))},model::refresh,Modifier.fillMaxSize().padding(horizontal=if(BuildConfig.SIGNET_ACCOUNT)20.dp else 12.dp),activeProbes=active,toggleSubscription=model::toggleSubscription,pinSubscription=model::pinSubscription,refreshSubscription=model::refreshSubscription,pingSubscription={requestVpn(VpnRequest(VpnAction.PING_SUBSCRIPTION,it))},removeSubscription=model::remove,refreshingSubscriptions=refreshing,addSubscription=add,management=true,pingServer={requestVpn(VpnRequest(VpnAction.PING_SERVER,it))})
         return
     }
     val context=LocalContext.current

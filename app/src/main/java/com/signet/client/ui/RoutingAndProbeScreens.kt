@@ -23,6 +23,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.signet.client.MainViewModel
+import com.signet.client.BuildConfig
+import com.signet.client.data.NeededApps
+import com.signet.client.data.effectiveProbes
 import com.signet.client.data.readLimited
 import com.signet.core.*
 import kotlinx.coroutines.*
@@ -43,7 +46,7 @@ import kotlinx.coroutines.*
 @Composable fun ProbePreferences(model:MainViewModel,close:()->Unit) {
     val observed by model.state.collectAsStateWithLifecycle()
     val current=observed.settings
-    var value by remember{mutableStateOf(current.probes)}
+    var value by remember{mutableStateOf(current.effectiveProbes())}
     var timeout by remember{mutableStateOf(value.timeoutMs.toString())}
     var attempts by remember{mutableStateOf(value.attempts.toString())}
     var interval by remember{mutableStateOf(value.intervalMs.toString())}
@@ -57,7 +60,12 @@ import kotlinx.coroutines.*
     }
     FullScreenPanel("Настройки Ping",::applyAndClose) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            listOf(ProbeMode.XRAY to "Via Proxy GET",ProbeMode.OUTBOUND to "Via Proxy HEAD",ProbeMode.TCP to (if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"TCP Connect · только доступность порта"else"TCP"),ProbeMode.HTTPS to "HTTPS").forEach { (mode,label)->
+            val modes = listOf(
+                ProbeMode.XRAY to "Via Proxy GET",
+                ProbeMode.OUTBOUND to "Via Proxy HEAD",
+                ProbeMode.TCP to (if (BuildConfig.SIGNET_ACCOUNT) "TCP Connect · только доступность порта" else "TCP + HTTPS")
+            )
+            (if (BuildConfig.SIGNET_ACCOUNT) modes + (ProbeMode.HTTPS to "HTTPS") else modes).forEach { (mode, label) ->
                 Row(Modifier.fillMaxWidth().clickable{value=value.copy(mode=mode)},verticalAlignment=Alignment.CenterVertically){RadioButton(value.mode==mode,{value=value.copy(mode=mode)});Text(label)}
             }
             OutlinedTextField(value.url,{value=value.copy(url=it)},label={Text("HTTPS URL проверки Xray")},modifier=Modifier.fillMaxWidth(),singleLine=true)
@@ -79,29 +87,50 @@ private data class VisibleApp(val info:ApplicationInfo,val name:String,val syste
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var apps by remember{mutableStateOf(emptyList<VisibleApp>())};var loaded by remember{mutableStateOf(false)}
     var query by remember{mutableStateOf("")};var systems by remember{mutableStateOf(false)}
-    var selected by remember{mutableStateOf(model.state.value.settings.packages)}
-    var mode by remember{mutableStateOf(model.state.value.settings.appMode)}
+    val initial = remember { model.state.value.settings }
+    val needed = NeededApps.enabled(initial)
+    var automatic by remember { mutableStateOf(emptySet<String>()) }
+    var initialSelection by remember { mutableStateOf(initial.packages) }
+    var selected by remember { mutableStateOf(initialSelection) }
+    var mode by remember { mutableStateOf(if (needed) "include" else initial.appMode) }
     var preview by remember{mutableStateOf<ImportedApps?>(null)};var error by remember{mutableStateOf<String?>(null)}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch(Dispatchers.IO){runCatching{context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(AppRouting(mode,selected).json())}}.onFailure{model.repository.notify("Не удалось сохранить настройки")}}}
     val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch(Dispatchers.IO){runCatching{val raw=context.contentResolver.openInputStream(uri)!!.use{String(it.readLimited(256*1024),Charsets.UTF_8)};AppRoutingTransfer.parse(raw)}.onSuccess{withContext(Dispatchers.Main){preview=it}}.onFailure{withContext(Dispatchers.Main){error="Не удалось прочитать схему маршрутизации"}}}}
-    LaunchedEffect(Unit){apps=withContext(Dispatchers.IO){context.packageManager.getInstalledApplications(0).filter{it.packageName!=context.packageName}.map { VisibleApp(it,runCatching{it.loadLabel(context.packageManager).toString()}.getOrDefault(it.packageName),it.flags and ApplicationInfo.FLAG_SYSTEM!=0) }.sortedBy{it.name.lowercase()}};loaded=true}
-    val filtered=apps.filter{(systems||!it.system||it.info.packageName in selected)&&(it.name.contains(query,true)||it.info.packageName.contains(query,true))}
+    LaunchedEffect(Unit) {
+        val manager = context.packageManager
+        val (installed, defaults) = withContext(Dispatchers.IO) {
+            val installed = manager.getInstalledApplications(0).filter { it.packageName != context.packageName }
+                .map { info ->
+                    val name = runCatching { info.loadLabel(manager).toString() }.getOrDefault(info.packageName)
+                    VisibleApp(info, name, info.flags and ApplicationInfo.FLAG_SYSTEM != 0)
+                }.sortedBy { it.name.lowercase() }
+            installed to if (needed) NeededApps.automaticPackages(manager) else emptySet()
+        }
+        apps = installed
+        automatic = defaults
+        if (needed) {
+            initialSelection = NeededApps.selected(initial, automatic).intersect(apps.map { it.info.packageName }.toSet())
+            selected = initialSelection
+        }
+        loaded = true
+    }
+    val filtered=apps.filter{(systems||!it.system||it.info.packageName in selected||it.info.packageName in automatic)&&(it.name.contains(query,true)||it.info.packageName.contains(query,true))}
     FullScreenPanel("Приложения через VPN",close) {
-        Row(verticalAlignment=Alignment.CenterVertically){listOf("all" to "Все","include" to "Только","exclude" to "Кроме").forEach{(key,label)->FilterChip(mode==key,{mode=key},label={Text(label)},modifier=Modifier.padding(end=8.dp))}}
+        if (!needed) Row(verticalAlignment=Alignment.CenterVertically){listOf("all" to "Все","include" to "Только","exclude" to "Кроме").forEach{(key,label)->FilterChip(mode==key,{mode=key},label={Text(label)},modifier=Modifier.padding(end=8.dp))}}
         OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("Название или package name")},singleLine=true)
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(systems,{systems=it});Text("Системные приложения");Spacer(Modifier.weight(1f));Text("${selected.size} выбрано")}
-        Row{TextButton(onClick={selected=selected+filtered.map{it.info.packageName}}){Text("Выбрать все")};TextButton(onClick={selected=emptySet()}){Text("Снять выбор")}}
+        Row{TextButton(onClick={selected=selected+filtered.map{it.info.packageName}},enabled=loaded){Text("Выбрать все")};TextButton(onClick={selected=emptySet()},enabled=loaded){Text("Снять выбор")}}
         var importMenu by remember{mutableStateOf(false)};var exportMenu by remember{mutableStateOf(false)}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Box(Modifier.weight(1f)){
-                GlassButton(onClick={importMenu=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.FileDownload,null);Text("Импорт",Modifier.padding(start=8.dp))}
+                GlassButton(onClick={if(loaded)importMenu=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.FileDownload,null);Text("Импорт",Modifier.padding(start=8.dp))}
                 DropdownMenu(importMenu,{importMenu=false}){
                     DropdownMenuItem(text={Text("Из буфера обмена")},onClick={importMenu=false;runCatching{AppRoutingTransfer.parse(ClipboardTransfers.read(context,256*1024))}.onSuccess{preview=it;error=null}.onFailure{error="Не удалось распознать список пакетов Android"}})
                     DropdownMenuItem(text={Text("Из файла")},onClick={importMenu=false;import.launch(arrayOf("application/json","text/*"))})
                 }
             }
             Box(Modifier.weight(1f)){
-                GlassButton(onClick={exportMenu=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.FileUpload,null);Text("Экспорт",Modifier.padding(start=8.dp))}
+                GlassButton(onClick={if(loaded)exportMenu=true},modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.FileUpload,null);Text("Экспорт",Modifier.padding(start=8.dp))}
                 DropdownMenu(exportMenu,{exportMenu=false}){
                     DropdownMenuItem(text={Text("В буфер: список для Happ / Incy")},onClick={exportMenu=false;ClipboardTransfers.copy(context,"Android apps",AppRoutingTransfer.plain(selected));model.repository.notify("Список приложений скопирован")})
                     DropdownMenuItem(text={Text("В буфер: настройки Signet")},onClick={exportMenu=false;ClipboardTransfers.copy(context,"Signet apps",AppRouting(mode,selected).json());model.repository.notify("Настройки скопированы")})
@@ -109,7 +138,7 @@ private data class VisibleApp(val info:ApplicationInfo,val name:String,val syste
                 }
             }
         }
-        Text("Доступны приложения текущего профиля, которые разрешает показывать Android. Для рабочего профиля используйте Signet внутри него.",style=MaterialTheme.typography.bodySmall)
+        if (!needed) Text("Доступны приложения текущего профиля, которые разрешает показывать Android. Для рабочего профиля используйте Signet внутри него.",style=MaterialTheme.typography.bodySmall)
         error?.let{Text(it,color=MaterialTheme.colorScheme.error)}
         if(!loaded)LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f)) {
@@ -118,24 +147,41 @@ private data class VisibleApp(val info:ApplicationInfo,val name:String,val syste
                     var icon by remember(app.info.packageName){mutableStateOf<android.graphics.Bitmap?>(null)}
                     LaunchedEffect(app.info.packageName){icon=withContext(Dispatchers.IO){runCatching{app.info.loadIcon(context.packageManager).toBitmap(64,64)}.getOrNull()}}
                     icon?.let{Image(it.asImageBitmap(),null,Modifier.size(32.dp))}?:Spacer(Modifier.size(32.dp))
-                    Column(Modifier.weight(1f).padding(horizontal=12.dp)){Text(app.name,maxLines=2);Text(app.info.packageName,style=MaterialTheme.typography.bodySmall,maxLines=2)}
+                    Column(Modifier.weight(1f).padding(horizontal=12.dp)){Text(app.name,maxLines=2);Text(if (needed && app.info.packageName in automatic && app.info.packageName in selected &&
+                        app.info.packageName in initialSelection && app.info.packageName !in initial.neededAppsIncluded) "Включено пресетом" else app.info.packageName,
+                        style=MaterialTheme.typography.bodySmall,maxLines=2)}
                     Checkbox(app.info.packageName in selected,{checked->selected=if(checked)selected+app.info.packageName else selected-app.info.packageName})
                 }
             }
         }
-        GlassButton(onClick={if(mode=="include"&&selected.isEmpty())error="Выберите хотя бы одно приложение"else{model.save(model.state.value.settings.copy(appMode=mode,packages=selected));close()}},modifier=Modifier.fillMaxWidth().padding(vertical=8.dp)){Text("Сохранить")}
+        GlassButton(onClick={
+            if (loaded) {
+                if (!needed && mode == "include" && selected.isEmpty()) error = "Выберите хотя бы одно приложение"
+                else {
+                    model.saveAppRouting(mode, selected, initialSelection.takeIf { needed })
+                    close()
+                }
+            }
+        },modifier=Modifier.fillMaxWidth().padding(vertical=8.dp)){Text("Сохранить")}
     }
     preview?.let { routing->
         val missing=routing.packages-apps.map{it.info.packageName}.toSet()
-        var importedMode by remember(routing){mutableStateOf(routing.mode)}
+        var importedMode by remember(routing){mutableStateOf(if (needed) routing.mode?.takeUnless { it == "all" } ?: "include" else routing.mode)}
         AlertDialog(onDismissRequest={preview=null},title={Text("Импорт приложений")},text={Column(Modifier.verticalScroll(rememberScrollState())){
             Text("Приложений: ${routing.packages.size}\nНе найдены или скрыты Android: ${missing.size}")
-            if(routing.mode==null)Text("В списке нет режима. Выберите, как использовать приложения:")
-            listOf("include" to "Только эти через VPN","exclude" to "Эти без VPN","all" to "Все через VPN").forEach{(key,label)->
+            if(routing.mode==null&&!needed)Text("В списке нет режима. Выберите, как использовать приложения:")
+            listOf("include" to "Только эти через VPN","exclude" to "Эти без VPN","all" to "Все через VPN").filterNot { needed && it.first == "all" }.forEach{(key,label)->
                 Row(Modifier.fillMaxWidth().clickable{importedMode=key},verticalAlignment=Alignment.CenterVertically){RadioButton(importedMode==key,{importedMode=key});Text(label)}
             }
             if(routing.rejected.isNotEmpty())Text("Не будут импортированы (${routing.rejected.size}):\n"+routing.rejected.take(5).joinToString("\n"){it.take(100)},color=MaterialTheme.colorScheme.error)
             Text("Настройки применятся после сохранения и переподключения.")
-        }},confirmButton={TextButton(onClick={mode=importedMode!!;selected=routing.packages;preview=null},enabled=importedMode!=null){Text("Применить")}},dismissButton={TextButton(onClick={preview=null}){Text("Отмена")}})
+        }},confirmButton={TextButton(onClick={if (needed) {
+                val installed = routing.packages - missing
+                selected = if (importedMode == "exclude") selected - installed else installed
+            } else {
+                mode = checkNotNull(importedMode)
+                selected = routing.packages
+            }
+            preview = null},enabled=importedMode!=null){Text("Применить")}},dismissButton={TextButton(onClick={preview=null}){Text("Отмена")}})
     }
 }

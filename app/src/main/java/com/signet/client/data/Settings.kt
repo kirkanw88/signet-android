@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 import com.signet.core.ProbeSettings
+import com.signet.core.ProbeMode
+import com.signet.core.UniversalDefaults
 import com.signet.core.SignetLinks
 
 val Context.settingsStore by preferencesDataStore("signet_settings")
@@ -12,12 +14,18 @@ data class Settings(
     val reconnect: Boolean = true, val autoConnect: Boolean = false, val dns: String = "1.1.1.1",
     val graphics: String = if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"Balanced"else com.signet.core.UniversalDefaults.GRAPHICS, val reduceMotion: Boolean = false,
     val appMode: String = "all", val packages: Set<String> = emptySet(), val cabinet: String = if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)SignetLinks.CABINET else "",
-    val hwid: Boolean = true, val probes:ProbeSettings=ProbeSettings(),val automaticUpdates:Boolean=true,
-    val connectionCheckUrl:String=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL,val logging:Boolean=true,val theme:String="dark",val collapsedSubscriptions:Set<String> = emptySet(),val pinnedSubscriptions:Set<String> = emptySet(),val showTrafficRates:Boolean=true,val preferRustCore:Boolean=false,val routingPreset:String="subscription",val connectOnBoot:Boolean=false,val geoAutoUpdate:Boolean=false,val proxyOnly:Boolean=false,val proxyPort:Int=10808
+    val hwid: Boolean = true, val probes:ProbeSettings=defaultProbeSettings(),val automaticUpdates:Boolean=true,
+    val connectionCheckUrl:String=if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL,val logging:Boolean=true,val theme:String="dark",val collapsedSubscriptions:Set<String> = emptySet(),val pinnedSubscriptions:Set<String> = emptySet(),val showTrafficRates:Boolean=true,val preferRustCore:Boolean=false,val routingPreset:String="subscription",val connectOnBoot:Boolean=false,val geoAutoUpdate:Boolean=false,val proxyOnly:Boolean=false,val proxyPort:Int=10808,
+    val neededAppsIncluded: Set<String> = emptySet(), val neededAppsExcluded: Set<String> = emptySet()
 )
-internal fun Settings.effectiveProbes():ProbeSettings =
-    if(com.signet.client.BuildConfig.SIGNET_ACCOUNT) probes
-    else ProbeSettings(mode=com.signet.core.ProbeMode.XRAY, url=connectionCheckUrl, timeoutMs=6000)
+private fun defaultProbeSettings(): ProbeSettings =
+    if (com.signet.client.BuildConfig.SIGNET_ACCOUNT) ProbeSettings()
+    else ProbeSettings(mode = ProbeMode.XRAY, url = UniversalDefaults.CONNECTION_URL, timeoutMs = 6000)
+
+internal fun Settings.effectiveProbes(): ProbeSettings =
+    if (!com.signet.client.BuildConfig.SIGNET_ACCOUNT && probes.mode == ProbeMode.HTTPS)
+        probes.copy(mode = ProbeMode.XRAY)
+    else probes
 
 class SettingsStore(private val context: Context) {
     suspend fun load(): Settings {
@@ -45,8 +53,10 @@ class SettingsStore(private val context: Context) {
             p[stringPreferencesKey("dns")] ?: "1.1.1.1", if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[stringPreferencesKey("graphics")] ?: "Balanced"else com.signet.core.UniversalDefaults.GRAPHICS,
             if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[booleanPreferencesKey("reduceMotion")] ?: false else false, p[stringPreferencesKey("appMode")] ?: "all",
             p[stringSetPreferencesKey("packages")] ?: emptySet(), if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)SignetLinks.CABINET else "", true,
-            p[stringPreferencesKey("probes")]?.let { runCatching { ProbeSettings.parse(it) }.getOrNull() }?:ProbeSettings(),if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[booleanPreferencesKey("automaticUpdates")]?:true else true,
-            p[stringPreferencesKey("connectionCheckUrl")]?.takeIf{com.signet.core.SubscriptionMetadata.safeLink(it)!=null}?:(if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL),true,p[stringPreferencesKey("theme")]?.takeIf{it in setOf("dark","light","system")}?:"dark",p[stringSetPreferencesKey("collapsedSubscriptions")]?:emptySet(),p[stringSetPreferencesKey("pinnedSubscriptions")]?:emptySet(),p[booleanPreferencesKey("showTrafficRates")]?:true,p[booleanPreferencesKey("preferRustCore")]?:false,p[stringPreferencesKey("routingPreset")]?.takeIf{it in setOf("subscription","custom","needed","except_ru","all")}?: "subscription",p[booleanPreferencesKey("connectOnBoot")]?:false,p[booleanPreferencesKey("geoAutoUpdate")]?:false,p[booleanPreferencesKey("proxyOnly")]?:false,p[intPreferencesKey("proxyPort")]?.takeIf{it in 1024..65535}?:10808)
+            p[stringPreferencesKey("probes")]?.let { runCatching { ProbeSettings.parse(it) }.getOrNull() }?:defaultProbeSettings(),if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)p[booleanPreferencesKey("automaticUpdates")]?:true else true,
+            p[stringPreferencesKey("connectionCheckUrl")]?.takeIf{com.signet.core.SubscriptionMetadata.safeLink(it)!=null}?:(if(com.signet.client.BuildConfig.SIGNET_ACCOUNT)"https://example.com"else com.signet.core.UniversalDefaults.CONNECTION_URL),true,p[stringPreferencesKey("theme")]?.takeIf{it in setOf("dark","light","system")}?:"dark",p[stringSetPreferencesKey("collapsedSubscriptions")]?:emptySet(),p[stringSetPreferencesKey("pinnedSubscriptions")]?:emptySet(),p[booleanPreferencesKey("showTrafficRates")]?:true,p[booleanPreferencesKey("preferRustCore")]?:false,p[stringPreferencesKey("routingPreset")]?.takeIf{it in setOf("subscription","custom","needed","except_ru","all")}?: "subscription",p[booleanPreferencesKey("connectOnBoot")]?:false,p[booleanPreferencesKey("geoAutoUpdate")]?:false,p[booleanPreferencesKey("proxyOnly")]?:false,p[intPreferencesKey("proxyPort")]?.takeIf{it in 1024..65535}?:10808,
+            p[stringSetPreferencesKey("neededAppsIncluded")].orEmpty(),
+            p[stringSetPreferencesKey("neededAppsExcluded")].orEmpty())
     }
     suspend fun save(s: Settings) = context.settingsStore.edit {
         it[booleanPreferencesKey("reconnect")] = s.reconnect; it[booleanPreferencesKey("autoConnect")] = s.autoConnect
@@ -71,5 +81,7 @@ class SettingsStore(private val context: Context) {
         require(s.proxyPort in 1024..65535)
         it[booleanPreferencesKey("proxyOnly")] = s.proxyOnly
         it[intPreferencesKey("proxyPort")] = s.proxyPort
+        it[stringSetPreferencesKey("neededAppsIncluded")] = s.neededAppsIncluded
+        it[stringSetPreferencesKey("neededAppsExcluded")] = s.neededAppsExcluded
     }
 }

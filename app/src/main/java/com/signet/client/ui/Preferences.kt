@@ -256,6 +256,7 @@ private fun UniversalPreferences(
     val update by model.updates.state.collectAsStateWithLifecycle()
     var logs by rememberSaveable { mutableStateOf(false) }
     var apps by rememberSaveable { mutableStateOf(false) }
+    var probes by rememberSaveable { mutableStateOf(false) }
     var reset by rememberSaveable { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(openLog){if(openLog){logs=true;logHandled()}}
     BackHandler { if(logs)logs=false else close() }
@@ -306,6 +307,7 @@ private fun UniversalPreferences(
             }
             SettingsCard {
                 MenuItem(Icons.Outlined.Apps,"Приложения","",{apps=true})
+                MenuItem(Icons.Outlined.Speed,"Настройки Ping","",{probes=true})
                 SettingsToggle("Автоподключение","",settings.autoConnect||settings.connectOnBoot) {
                     model.save(settings.copy(autoConnect=it,connectOnBoot=it))
                 }
@@ -324,6 +326,7 @@ private fun UniversalPreferences(
         }
     }
     if(apps)ApplicationsScreen(model){apps=false}
+    if(probes)ProbePreferences(model){probes=false}
     reset?.let { full ->
         AlertDialog(onDismissRequest={reset=null},title={Text(if(full)"Полный сброс?" else "Частичный сброс?")},
             text={Text(if(full)"Подписки и журнал будут удалены." else "Настройки будут восстановлены.")},
